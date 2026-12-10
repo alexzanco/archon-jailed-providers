@@ -1,0 +1,47 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { PLUGINS, releaseAsset } from '../scripts/build';
+import { PLUGIN_VERSION } from '../src/version';
+
+const ROOT = join(import.meta.dir, '..');
+
+/** Upstream `providerManifestSchema` (packages/plugin-manifest, 761b58892), strict here. */
+const providerManifestSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  kind: z.literal('provider'),
+  name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  description: z.string().min(1),
+  compatibility: z.object({ archon: z.string() }).optional(),
+  executable: z.string().regex(/^archon-provider-[a-z0-9]+(?:-[a-z0-9]+)*$/),
+});
+
+describe('plugin manifests', () => {
+  for (const plugin of PLUGINS) {
+    test(`${plugin.manifest} is a provider manifest for ${plugin.id}`, () => {
+      const manifest = providerManifestSchema.parse(
+        JSON.parse(readFileSync(join(ROOT, plugin.manifest), 'utf8'))
+      );
+      expect(manifest.name).toBe(`provider-${plugin.id}`);
+      expect(plugin.manifest as string).toBe(`plugins/${manifest.name}/archon-plugin.json`);
+      expect(manifest.executable).toBe(`archon-provider-${plugin.id}`);
+      expect(manifest.compatibility?.archon).toBe('>=0.18.0');
+    });
+  }
+
+  test('release assets are named as the installer requests them', () => {
+    expect(releaseAsset('archon-provider-agy', 'bun-linux-x64')).toBe(
+      'archon-provider-agy-linux-x64'
+    );
+    expect(releaseAsset('archon-provider-claude-cli', 'bun-darwin-arm64')).toBe(
+      'archon-provider-claude-cli-darwin-arm64'
+    );
+    expect(() => releaseAsset('x', 'bun-linux-x64-baseline')).toThrow();
+  });
+
+  test('package version and plugin version agree', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
+    expect(pkg.version).toBe(PLUGIN_VERSION);
+  });
+});

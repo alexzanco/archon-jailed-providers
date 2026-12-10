@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "provider-claude-cli",
+  "description": "Claude Code CLI (claude -p) run inside a bwrap OS jail on a setup token, with a per-turn budget fuse.",
+  "compatibility": { "archon": ">=0.18.0" },
+  "executable": "archon-provider-claude-cli"
+}
