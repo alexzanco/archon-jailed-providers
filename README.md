@@ -13,8 +13,8 @@ Both speak Archon's provider plugin protocol 5 (Archon >= 0.18.0). Status: pre-r
 ## Install
 
 ```sh
-archon plugin install alexzanco/archon-jailed-providers/plugins/provider-agy
-archon plugin install alexzanco/archon-jailed-providers/plugins/provider-claude-cli
+archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
+archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
 ```
 
 ## Jailing a node
