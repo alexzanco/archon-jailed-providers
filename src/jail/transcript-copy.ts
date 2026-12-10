@@ -5,7 +5,7 @@ import { isSessionId, resolveSessionsRoot } from './os-jail';
 /**
  * Where a turn's transcript copy goes:
  *  - `$ARTIFACTS_DIR/provider-sessions/<sessionId>/` when the turn env has `ARTIFACTS_DIR`
- *    (upstream adds it to AI turns with PR U3);
+ *    (upstream adds it to AI turns in coleam00/Archon#7456);
  *  - else `<sessions root>/runs/<WORKFLOW_ID>/<sessionId>/` when the turn belongs to a
  *    workflow run;
  *  - else nowhere (a chat turn has no run to attach the copy to).
