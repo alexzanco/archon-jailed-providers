@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@archon/provider-contract": "file:./vendor/packages/provider-contract",
+    "jsonrepair": "3.14.0",
     "zod": "4.4.3"
   },
   "devDependencies": {
