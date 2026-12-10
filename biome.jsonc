@@ -1,0 +1,94 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    // The vendored contract is upstream code at a pinned commit: never reformat it.
+    "includes": ["**", "!vendor", "!dist", "!.agents", "!**/__fixtures__"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "lineEnding": "lf",
+    "includes": ["**", "!**/*.yml", "!**/*.yaml"]
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "jsxQuoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "es5",
+      "arrowParentheses": "asNeeded",
+      "bracketSpacing": true,
+      "quoteProperties": "asNeeded"
+    }
+  },
+  "json": {
+    "formatter": { "trailingCommas": "none" }
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "suspicious": {
+        "noExplicitAny": "error",
+        "noTsIgnore": "error",
+        "noAsyncPromiseExecutor": "error",
+        "noCompareNegZero": "error",
+        "noConstantBinaryExpressions": "error",
+        "noDuplicateElseIf": "error",
+        "noDuplicateCase": "error",
+        "noCatchAssign": "error",
+        "noSparseArray": "error",
+        "noDebugger": "error",
+        "noMisleadingCharacterClass": "error",
+        "noIrregularWhitespace": "error",
+        "noGlobalAssign": "error"
+      },
+      "correctness": {
+        "noUnsafeFinally": "error",
+        "useValidForDirection": "error",
+        "noConstantCondition": "error",
+        "noEmptyCharacterClassInRegex": "error",
+        "noEmptyPattern": "error",
+        "noPrecisionLoss": "error",
+        "noSelfAssign": "error",
+        "noSwitchDeclarations": "error"
+      },
+      "style": {
+        "useThrowOnlyError": "error"
+      },
+      "nursery": {
+        "usePromiseRejectErrors": "error"
+      },
+      "complexity": {
+        "noBannedTypes": "error"
+      }
+    },
+    "includes": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
+  },
+  "overrides": [
+    // Source only: tests use `!` and empty blocks freely, and neither hides a failure there.
+    {
+      "includes": ["src/**", "scripts/**", "!**/*.test.ts", "!test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "error"
+          },
+          "suspicious": {
+            "noEmptyBlockStatements": "error"
+          }
+        }
+      }
+    }
+  ]
+}

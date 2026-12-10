@@ -1,0 +1,3 @@
+[install]
+# Reproducible installs: the lockfile is committed.
+saveTextLockfile = true

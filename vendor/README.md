@@ -1,0 +1,23 @@
+# Vendored packages
+
+`@archon/provider-contract` is not published to npm yet, so this repository vendors it,
+as upstream's [community provider guide](https://github.com/coleam00/Archon/blob/dev/packages/docs-web/src/content/docs/contributing/adding-a-community-provider.mdx)
+recommends.
+
+| Package | Source | Upstream commit | Package version | `PROVIDER_PLUGIN_PROTOCOL` |
+|---|---|---|---|---|
+| `packages/provider-contract` | `coleam00/Archon` `packages/provider-contract` | `761b58892` (2026-12-09) | 0.18.0 | 5 |
+
+The tree is upstream's, byte for byte. It was produced with:
+
+```sh
+git -C <Archon checkout> archive 761b58892 packages/provider-contract | tar -x -C vendor/
+```
+
+Do not edit it here. To move to a newer contract, re-run the command at the new commit,
+update this table, rebuild both plugins and reinstall them: a protocol bump means the host
+and the plugins must upgrade together, and the host compares the live descriptor with the
+install receipt on every spawn.
+
+`test/vendor.test.ts` fails when `PROVIDER_PLUGIN_PROTOCOL` differs from the value recorded
+here, so a re-vendor cannot silently change the protocol.

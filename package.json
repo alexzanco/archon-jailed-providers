@@ -1,0 +1,27 @@
+{
+  "name": "archon-jailed-providers",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Archon provider plugins (agy, claude-cli) that run a vendor CLI inside an external bwrap supervisor.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "bun test ./src ./test",
+    "test:unit": "bun test ./src",
+    "test:conformance": "bun test ./test",
+    "type-check": "tsc --noEmit -p tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "build": "bun scripts/build.ts",
+    "validate": "bun run type-check && bun run lint && bun run test"
+  },
+  "dependencies": {
+    "@archon/provider-contract": "file:./vendor/packages/provider-contract",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
+    "@types/bun": "1.3.10",
+    "typescript": "5.9.3"
+  }
+}
