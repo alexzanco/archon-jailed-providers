@@ -8,14 +8,68 @@ external bwrap supervisor:
 | [`plugins/provider-agy`](plugins/provider-agy) | `agy` | `archon-provider-agy` | Google Antigravity CLI (`agy --print`) |
 | [`plugins/provider-claude-cli`](plugins/provider-claude-cli) | `claude-cli` | `archon-provider-claude-cli` | Claude Code (`claude -p`) |
 
-Status: pre-release. Documentation follows with the first release.
+Both speak Archon's provider plugin protocol 5 (Archon >= 0.18.0). Status: pre-release.
+
+## Install
+
+```sh
+archon plugin install alexzanco/archon-jailed-providers/plugins/provider-agy
+archon plugin install alexzanco/archon-jailed-providers/plugins/provider-claude-cli
+```
+
+## Jailing a node
+
+A node declares its jail under `sandbox`; the plugin validates it and fails the turn
+`misconfigured` when it is wrong. `${VAR}` references are expanded from the turn's environment;
+an unset variable is an error, never an empty path.
+
+```yaml
+- id: curate
+  provider: agy            # or claude-cli
+  command: curate-entity
+  sandbox:
+    os: bwrap
+    policy_path: ${POLICY_PATH}
+    supervisor_bin: ${SUPERVISOR_BIN}   # or assistants.<id>.supervisorBin
+    fail_closed: true
+    budget:                             # optional per-turn fuse
+      enforcement: enforce              # or report (a warning, the turn goes on)
+      max_tool_calls: 12
+      max_wall_seconds: 600
+```
+
+The supervisor is invoked as `<supervisor_bin> run --policy <policy> --capture-root <dir>
+[--reuse-capture-root] ... -- <cli> <args>` and may print a JSON envelope
+`{status, returncode, stdout, stderr}` on its last stdout line.
+
+A node without a jail is refused unless `assistants.<id>.allowUnjailed: true`. Archon ignores
+`sandbox` on `loop:` nodes, so a jailed turn must be an agent (prompt or command) node.
+
+## Configuration
+
+`assistants.agy`: `model`, `agyBinaryPath`, `printTimeout`, `additionalDirectories`, `sandbox`,
+`dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (seeded into a fresh
+jail), `supervisorBin`, `allowUnjailed`, `logFile`.
+
+`assistants.claude-cli`: `model`, `effort`, `claudeBinaryPath`, `oauthTokenPath` (a
+`claude setup-token` token, one line, mode 0600; or `CLAUDE_CODE_OAUTH_TOKEN`), `supervisorBin`,
+`allowUnjailed`, `logFile`. `ANTHROPIC_API_KEY` never reaches the CLI.
+
+Jailed sessions live under `ARCHON_PROVIDER_SESSIONS_DIR`, else
+`$XDG_RUNTIME_DIR/archon-provider-sessions/<id>/`, else `/tmp/archon-provider-sessions-<uid>/`.
+Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`.
 
 ## Development
 
 ```sh
 bun install
-bun run validate   # type-check, lint, unit + conformance tests
+bun run validate                 # type-check, lint, unit + conformance tests
+bun run build                    # dist/<executable>-linux-x64 + checksums.txt (--all for more targets)
+bun scripts/install-local.ts --archon-home /tmp/some-archon-home   # test install without a release
 ```
+
+The conformance suite compiles both plugins and drives them over stdio with stub CLIs; no test
+calls a model.
 
 ## License
 
