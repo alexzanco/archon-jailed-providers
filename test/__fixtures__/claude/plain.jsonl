@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"__SESSION__","model":"claude-opus-5-5","tools":["Bash","Read"],"cwd":"/repo"}
+{"type":"assistant","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"The repo is clean."}],"usage":{"input_tokens":10,"output_tokens":5}},"session_id":"__SESSION__"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":1200,"num_turns":1,"result":"The repo is clean.","session_id":"__SESSION__","total_cost_usd":0.0123,"usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":3000,"output_tokens":5}}

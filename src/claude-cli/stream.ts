@@ -117,12 +117,11 @@ export async function* tailStdout(
  */
 export async function* tailTranscripts(
   captureRoot: string,
-  exited: Promise<unknown>
+  exited: Promise<unknown>,
+  initialOffsets: ReadonlyMap<string, number> = transcriptOffsets(captureRoot)
 ): AsyncGenerator<ClaudeEvent> {
   const projects = join(captureRoot, 'author-home', '.claude', 'projects');
-  const offsets = new Map<string, number>();
-  for (const file of transcriptFiles(projects))
-    offsets.set(file, readFileSync(file, 'utf8').length);
+  const offsets = new Map(initialOffsets);
   let done = false;
   exited.then(
     () => {
@@ -143,6 +142,12 @@ export async function* tailTranscripts(
     if (finished) return;
     await sleep(TRANSCRIPT_POLL_MS);
   }
+}
+
+/** The current end of every transcript in a jailed HOME; take it before the CLI starts. */
+export function transcriptOffsets(captureRoot: string): Map<string, number> {
+  const projects = join(captureRoot, 'author-home', '.claude', 'projects');
+  return new Map(transcriptFiles(projects).map(file => [file, readFileSync(file, 'utf8').length]));
 }
 
 /** Every `<session>.jsonl` below `<home>/.claude/projects/<project>/`. */

@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"__SESSION__","model":"claude-opus-5-5"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_11","name":"Bash","input":{"command":"make test"}}]},"session_id":"__SESSION__"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_11","content":"ok"}]},"session_id":"__SESSION__"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_12","name":"Bash","input":{"command":"make test"}}]},"session_id":"__SESSION__"}

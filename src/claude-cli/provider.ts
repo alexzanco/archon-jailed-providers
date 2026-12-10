@@ -68,6 +68,7 @@ import {
   tailTranscripts,
   tokenUsage,
   transcriptFiles,
+  transcriptOffsets,
 } from './stream';
 
 export interface ClaudeCliProviderOptions {
@@ -197,6 +198,8 @@ export class ClaudeCliProvider implements IAgentProvider {
         resumed: resumeSessionId !== undefined,
         budget: plan.fuse !== undefined,
       });
+      // A resumed session appends to its transcript: follow from its current end.
+      const offsets = capture ? transcriptOffsets(capture.directory) : undefined;
       proc = startProcess({ ...command, cwd, env: buildEnv(env, plan.token) });
 
       const running = proc;
@@ -226,7 +229,7 @@ export class ClaudeCliProvider implements IAgentProvider {
         return chunks;
       };
       const live = capture
-        ? tailTranscripts(capture.directory, running.exited)
+        ? tailTranscripts(capture.directory, running.exited, offsets)
         : tailStdout(() => running.stdout(), running.exited);
       for await (const step of withTicks(live, Math.min(heartbeatMs, 5000), stop.promise)) {
         const chunks: ProviderChunk[] = [];
