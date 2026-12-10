@@ -21,3 +21,5 @@ install receipt on every spawn.
 
 `test/vendor.test.ts` fails when `PROVIDER_PLUGIN_PROTOCOL` differs from the value recorded
 here, so a re-vendor cannot silently change the protocol.
+
+The vendored tree keeps upstream's MIT license: `packages/provider-contract/LICENSE` (Copyright (c) 2025-2026 Cole Medin).
