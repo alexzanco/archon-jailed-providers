@@ -605,6 +605,38 @@ describe('AgyProvider: OS jail', () => {
     });
   });
 
+  test('seeds AGY 1.6\'s unified login under the legacy name, and prefers the legacy file', async () => {
+    const fakeAgy = exe('agy-unified', '#!/bin/sh\nprintf "%s" "unified"\n');
+    const fakeSupervisor = exe(
+      'unified-supervisor',
+      '#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done > "$SUPERVISOR_ARGS_FILE"\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n'
+    );
+    const argsFile = join(tmpRoot, 'unified-args.txt');
+    const home = join(tmpRoot, 'unified-home');
+    const dir = join(home, '.gemini', 'antigravity-cli');
+    const unified = join(dir, 'antigravity-oauth-token-unified');
+    const legacy = join(dir, 'antigravity-oauth-token');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(unified, 'unified-token');
+    const seeded = async (): Promise<string> => {
+      await withHome(home, async () => {
+        await collect(
+          new AgyProvider().sendQuery('seed', tmpRoot, undefined, {
+            env: { SUPERVISOR_ARGS_FILE: argsFile },
+            assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+            nodeConfig: jailed(fakeSupervisor, policy('unified')),
+          })
+        );
+      });
+      const args = readFileSync(argsFile, 'utf8').trim().split('\n');
+      return args[args.indexOf('--seed-file') + 1] ?? '';
+    };
+    // AGY reads the legacy name in a fresh HOME and migrates it, so that stays the destination.
+    expect(await seeded()).toBe(`${unified}:.gemini/antigravity-cli/antigravity-oauth-token`);
+    writeFileSync(legacy, 'legacy-token');
+    expect(await seeded()).toBe(`${legacy}:.gemini/antigravity-cli/antigravity-oauth-token`);
+  });
+
   test('seeds the token file configured by assistants.agy.oauthTokenPath, which must exist', async () => {
     const fakeAgy = exe('agy-configured-token', '#!/bin/sh\nprintf "%s" "ok"\n');
     const fakeSupervisor = exe(
@@ -1224,6 +1256,22 @@ wait $!
 });
 
 describe('AgyProvider: credential check', () => {
+  test('finds the default login under HOME, legacy or AGY 1.6 unified', async () => {
+    const fakeAgy = exe('agy-credential-home', '#!/bin/sh\n');
+    const home = join(tmpRoot, 'credential-home');
+    const dir = join(home, '.gemini', 'antigravity-cli');
+    mkdirSync(dir, { recursive: true });
+    const check = () =>
+      new AgyProvider().checkCredential({
+        assistantConfig: { agyBinaryPath: fakeAgy },
+        env: { PATH: '', HOME: home },
+        signal: new AbortController().signal,
+      });
+    expect(await check()).toEqual({ state: 'not_connected', source: 'native' });
+    writeFileSync(join(dir, 'antigravity-oauth-token-unified'), 'unified-token');
+    expect(await check()).toEqual({ state: 'usable', source: 'native' });
+  });
+
   test('reports the native token file without reading it out', async () => {
     const fakeAgy = exe('agy-credential', '#!/bin/sh\n');
     const token = join(tmpRoot, 'credential-token');

@@ -24,7 +24,8 @@ export const agyConfigSchema = z.strictObject({
   transcriptToolEvents: z.boolean().optional(),
   /**
    * Host AGY login token seeded into a fresh jailed HOME (`~` allowed). Default
-   * `~/.gemini/antigravity-cli/antigravity-oauth-token`, seeded only when it exists; a
+   * `~/.gemini/antigravity-cli/antigravity-oauth-token`, else AGY 1.6's
+   * `antigravity-oauth-token-unified` next to it, seeded only when one exists; a
    * configured path must exist.
    */
   oauthTokenPath: z.string().min(1).optional(),
