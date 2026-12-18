@@ -43,7 +43,8 @@ const AUTH_SIGNATURES = [
 export const AGY_AUTH_HINT =
   'AGY is not logged in. Run `agy` once in a terminal and complete Google Sign-In, then ' +
   'verify with `agy models`; a jailed run authenticates only from the seeded token file ' +
-  '(assistants.agy.oauthTokenPath, default ~/.gemini/antigravity-cli/antigravity-oauth-token).';
+  '(assistants.agy.oauthTokenPath, default ~/.gemini/antigravity-cli/antigravity-oauth-token ' +
+  'or, from AGY 1.6, antigravity-oauth-token-unified).';
 
 /** The first output line that says AGY is not logged in. */
 export function agyAuthFailureLine(text: string): string | undefined {

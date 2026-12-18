@@ -73,6 +73,13 @@ import {
 
 /** Where AGY looks for its token, relative to HOME (inside and outside the jail). */
 export const AGY_TOKEN_FILE = '.gemini/antigravity-cli/antigravity-oauth-token';
+/**
+ * Where AGY 1.6 keeps the login after it migrates the legacy file: it reads
+ * `AGY_TOKEN_FILE` when present and rewrites it as this file (with an empty `-session`
+ * companion). A fresh HOME seeded under the legacy name signs in, so the seed keeps that
+ * destination whichever host file it comes from.
+ */
+export const AGY_UNIFIED_TOKEN_FILE = '.gemini/antigravity-cli/antigravity-oauth-token-unified';
 
 export interface AgyProviderOptions {
   /** The `_archon/log` sink from `serveProvider`. */
@@ -527,7 +534,12 @@ function tokenFilePath(
   env: Readonly<Record<string, string | undefined>>
 ): string | undefined {
   if (config.oauthTokenPath) return expandTilde(config.oauthTokenPath);
-  return env.HOME ? join(env.HOME, AGY_TOKEN_FILE) : undefined;
+  if (!env.HOME) return undefined;
+  const legacy = join(env.HOME, AGY_TOKEN_FILE);
+  if (existsSync(legacy)) return legacy;
+  const unified = join(env.HOME, AGY_UNIFIED_TOKEN_FILE);
+  // Name the legacy file when neither exists, so "not found" messages point at the default.
+  return existsSync(unified) ? unified : legacy;
 }
 
 function tokenSeedArgs(
