@@ -5,10 +5,10 @@ import { claudeCliConfigSchema, parseClaudeCliConfig } from './config';
 import { descriptor } from './descriptor';
 
 describe('claude-cli descriptor', () => {
-  test('is a valid protocol-5 descriptor for id claude-cli', () => {
+  test('is a valid protocol-8 descriptor for id claude-cli', () => {
     expect(providerPluginDescriptorSchema.parse(descriptor)).toEqual(descriptor);
     expect(descriptor).toMatchObject({
-      protocol: 5,
+      protocol: 8,
       id: 'claude-cli',
       credentials: { kind: 'static', specs: [] },
     });

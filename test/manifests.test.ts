@@ -26,7 +26,7 @@ describe('plugin manifests', () => {
       expect(manifest.name).toBe(`provider-${plugin.id}`);
       expect(plugin.manifest as string).toBe(`plugins/${manifest.name}/archon-plugin.json`);
       expect(manifest.executable).toBe(`archon-provider-${plugin.id}`);
-      expect(manifest.compatibility?.archon).toBe('>=0.18.0');
+      expect(manifest.compatibility?.archon).toBe('>=0.19.0');
     });
   }
 

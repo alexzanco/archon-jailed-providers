@@ -5,10 +5,10 @@ import { agyConfigSchema, parseAgyConfig } from './config';
 import { descriptor } from './descriptor';
 
 describe('agy descriptor', () => {
-  test('is a valid protocol-5 descriptor for id agy', () => {
+  test('is a valid protocol-8 descriptor for id agy', () => {
     expect(providerPluginDescriptorSchema.parse(descriptor)).toEqual(descriptor);
     expect(descriptor).toMatchObject({
-      protocol: 5,
+      protocol: 8,
       id: 'agy',
       credentials: { kind: 'static', specs: [] },
     });
