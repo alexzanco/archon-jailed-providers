@@ -8,7 +8,10 @@ external bwrap supervisor:
 | [`plugins/provider-agy`](plugins/provider-agy) | `agy` | `archon-provider-agy` | Google Antigravity CLI (`agy --print`) |
 | [`plugins/provider-claude-cli`](plugins/provider-claude-cli) | `claude-cli` | `archon-provider-claude-cli` | Claude Code (`claude -p`) |
 
-Both speak Archon's provider plugin protocol 5 (Archon >= 0.18.0). Status: pre-release.
+Both speak Archon's provider plugin protocol 8. No Archon release speaks it yet: v0.19.0 speaks
+protocol 6, so the host must be built from `dev` at or after upstream commit `c8af75e38`
+([#7512](https://github.com/coleam00/Archon/pull/7512)); the host refuses any other protocol when
+it connects. Status: pre-release.
 
 ## Install
 

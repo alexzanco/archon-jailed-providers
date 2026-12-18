@@ -10,6 +10,6 @@ describe('vendored provider contract', () => {
     expect(row).toBeDefined();
     const cells = (row ?? '').split('|').map(cell => cell.trim());
     expect(cells.at(-2)).toBe(String(PROVIDER_PLUGIN_PROTOCOL));
-    expect(PROVIDER_PLUGIN_PROTOCOL).toBe(5);
+    expect(PROVIDER_PLUGIN_PROTOCOL).toBe(8);
   });
 });
