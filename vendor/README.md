@@ -6,12 +6,13 @@ recommends.
 
 | Package | Source | Upstream commit | Package version | `PROVIDER_PLUGIN_PROTOCOL` |
 |---|---|---|---|---|
-| `packages/provider-contract` | `coleam00/Archon` `packages/provider-contract` | `761b58892` (2026-12-09) | 0.18.0 | 5 |
+| `packages/provider-contract` | `coleam00/Archon` `packages/provider-contract` | `1c649645c` (2026-12-18) | 0.19.0 | 8 |
 
-The tree is upstream's, byte for byte. It was produced with:
+The tree is upstream's, byte for byte, except `LICENSE`, which upstream's archive of the
+package does not include and which is kept from the first vendoring. It was produced with:
 
 ```sh
-git -C <Archon checkout> archive 761b58892 packages/provider-contract | tar -x -C vendor/
+git -C <Archon checkout> archive 1c649645c packages/provider-contract | tar -x -C vendor/
 ```
 
 Do not edit it here. To move to a newer contract, re-run the command at the new commit,

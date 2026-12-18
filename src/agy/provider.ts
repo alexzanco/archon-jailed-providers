@@ -7,6 +7,7 @@ import {
   type ProviderCapabilities,
   type ProviderChunk,
   type ProviderDiagnostics,
+  type ProviderModelCatalog,
   type SendQueryOptions,
   sessionPreview,
 } from '@archon/provider-contract';
@@ -285,6 +286,14 @@ export class AgyProvider implements IAgentProvider {
       if (proc) await proc.terminate();
       if (capture && !capture.retain) rmSync(capture.directory, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Neither CLI offers a model listing Archon could read, so the catalog says so rather than
+   * guessing. Protocol 8 made this method required; before it the plugin did not define it.
+   */
+  async listModels(): Promise<ProviderModelCatalog> {
+    return { state: 'unsupported' };
   }
 
   async checkCredential(request: {
