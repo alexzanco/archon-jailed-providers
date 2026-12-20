@@ -3,4 +3,4 @@
  * is deterministic: the host compares it with the install receipt on every spawn. Bump it
  * together with `package.json` when tagging a release.
  */
-export const PLUGIN_VERSION = '0.1.0';
+export const PLUGIN_VERSION = '0.1.1';
