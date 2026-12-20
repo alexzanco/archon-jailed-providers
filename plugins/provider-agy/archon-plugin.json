@@ -3,6 +3,6 @@
   "kind": "provider",
   "name": "provider-agy",
   "description": "Antigravity CLI (agy --print) run inside a bwrap OS jail, with a per-turn budget fuse.",
-  "compatibility": { "archon": ">=0.18.0" },
+  "compatibility": { "archon": ">=0.19.0" },
   "executable": "archon-provider-agy"
 }
