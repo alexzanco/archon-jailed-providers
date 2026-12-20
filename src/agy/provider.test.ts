@@ -605,7 +605,7 @@ describe('AgyProvider: OS jail', () => {
     });
   });
 
-  test('seeds AGY 1.6\'s unified login under the legacy name, and prefers the legacy file', async () => {
+  test("seeds AGY 1.6's unified login under the legacy name, and prefers the legacy file", async () => {
     const fakeAgy = exe('agy-unified', '#!/bin/sh\nprintf "%s" "unified"\n');
     const fakeSupervisor = exe(
       'unified-supervisor',
