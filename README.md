@@ -130,9 +130,9 @@ and `supervisor_bin` are expanded from the turn's environment; an unset variable
 never an empty path.
 
 ```yaml
-- id: curate
+- id: write
   provider: claude-cli     # or agy
-  command: curate-entity
+  command: write-note
   sandbox:
     os: bwrap
     policy_path: ${POLICY_PATH}
