@@ -1,75 +1,117 @@
 # archon-jailed-providers
 
-Two [Archon](https://github.com/coleam00/Archon) provider plugins that run a vendor CLI inside an
-external bwrap supervisor:
+Archon provider plugins that run an AI coding CLI inside a bubblewrap jail instead of as your user.
 
 | Plugin | Provider id | Executable | Drives |
 |---|---|---|---|
-| [`plugins/provider-agy`](plugins/provider-agy) | `agy` | `archon-provider-agy` | Google Antigravity CLI (`agy --print`) |
 | [`plugins/provider-claude-cli`](plugins/provider-claude-cli) | `claude-cli` | `archon-provider-claude-cli` | Claude Code (`claude -p`) |
+| [`plugins/provider-agy`](plugins/provider-agy) | `agy` | `archon-provider-agy` | Google Antigravity CLI (`agy --print`) |
 
-Both speak Archon's provider plugin protocol 8. No Archon release speaks it yet: v0.19.0 speaks
-protocol 6, so the host must be built from `dev` at or after upstream commit `c8af75e38`
-([#7512](https://github.com/coleam00/Archon/pull/7512)); the host refuses any other protocol when
-it connects. Status: pre-release.
+Status: pre-release.
+
+## Why
+
+An Archon AI step normally runs with your full user account. It can read your SSH keys, your
+cloud credentials and your home directory. If a prompt injection reaches the step, it can use
+all of that.
+
+These plugins run the step in a jail. The jail sees only the files the node's policy allows.
+With the credential relay, it also holds no real model credential.
+
+## How it works
+
+```text
+Archon node (provider: claude-cli, sandbox: ...)
+        |
+plugin provider          validates config, builds the command, enforces the budget
+        |
+supervisor (host)        reads the policy, starts the jail and, if asked, the credential relay
+        |
+bwrap jail               private mounts, namespaces and network
+        |
+agent CLI                claude -p / agy --print
+```
+
+The plugin does not build the jail. It calls a supervisor executable:
+
+```text
+<supervisor_bin> run --policy <policy> --capture-root <dir> [--reuse-capture-root] ... -- <cli> <args>
+```
+
+The supervisor may print a JSON envelope `{status, returncode, stdout, stderr}` on its last
+stdout line. The reference supervisor is `zanco-sandbox` from the Python package `zanco`.
+
+Credential relay (`claude-cli`, `auth: api-key` or `subscription-relay`): your real credential
+stays in a file on the host. The plugin only names that file to the supervisor
+(`--credential KIND:PATH`) and never reads it. The supervisor starts a local relay for the run.
+The jail gets a random per-run secret that works nowhere else.
+
+## Requirements
+
+- Linux.
+- [bubblewrap](https://github.com/containers/bubblewrap), [passt](https://passt.top) (`pasta`)
+  and nftables, for the supervisor's jail. On Debian or Ubuntu:
+  `sudo apt install bubblewrap passt nftables`.
+- [Archon](https://github.com/coleam00/Archon) 0.20.0 or later. These plugins speak provider
+  plugin protocol 8, which Archon 0.20.0 introduced; the host refuses any other protocol.
+- A supervisor executable. `zanco-sandbox` from `zanco` 0.7.0 or later supports the credential
+  relay.
+- The CLI you want to drive (`claude` or `agy`) on the host.
+- To build or develop: [Bun](https://bun.sh).
 
 ## Install
 
 ```sh
-archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
+archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
-## Jailing a node
+Install only the one you use. To pin a release, append a tag, for example `@v0.3.0`.
 
-A node declares its jail under `sandbox`; the plugin validates it and fails the turn
-`misconfigured` when it is wrong. `${VAR}` references are expanded from the turn's environment;
-an unset variable is an error, never an empty path.
+## Configure
+
+`zanco setup` checks the host, stores your credential (mode 0600) and writes the
+`assistants.claude-cli` block below into `~/.archon/config.yaml` after showing you the diff.
+To write it by hand:
 
 ```yaml
-- id: curate
-  provider: agy            # or claude-cli
-  command: curate-entity
-  sandbox:
-    os: bwrap
-    policy_path: ${POLICY_PATH}
-    supervisor_bin: ${SUPERVISOR_BIN}   # or assistants.<id>.supervisorBin
-    fail_closed: true
-    budget:                             # optional per-turn fuse
-      enforcement: enforce              # or report (a warning, the turn goes on)
-      max_tool_calls: 12
-      max_wall_seconds: 600
+assistants:
+  claude-cli:
+    auth: api-key                                # subscription | api-key | subscription-relay
+    apiKeyPath: ~/.config/zanco/anthropic-api-key
+    supervisorBin: /path/to/zanco-sandbox
 ```
 
-The supervisor is invoked as `<supervisor_bin> run --policy <policy> --capture-root <dir>
-[--reuse-capture-root] ... -- <cli> <args>` and may print a JSON envelope
-`{status, returncode, stdout, stderr}` on its last stdout line.
+`assistants.claude-cli`:
 
-A node without a jail is refused unless `assistants.<id>.allowUnjailed: true`. Archon ignores
-`sandbox` on `loop:` nodes, so a jailed turn must be an agent (prompt or command) node.
-
-## Configuration
+| Key | Meaning |
+|---|---|
+| `model` | Default model for `claude --model`. A node's `model` wins. |
+| `effort` | Default `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `claudeBinaryPath` | The `claude` binary. Overrides `CLAUDE_BIN_PATH` and `PATH`. |
+| `auth` | Credential mode, see below. Default `subscription`. |
+| `apiKeyPath` | Anthropic API key file for `auth: api-key`. |
+| `oauthTokenPath` | `claude setup-token` token file (one line, mode 0600). Default `$CLAUDE_OAUTH_TOKEN_FILE`, then `~/.config/claude/oauth-token`. |
+| `supervisorBin` | Supervisor used when a node names none. |
+| `allowUnjailed` | Let a node without a jail run unjailed. Default off: such a node is refused. |
+| `logFile` | Plugin log file. |
 
 `assistants.agy`: `model`, `agyBinaryPath`, `printTimeout`, `additionalDirectories`, `sandbox`,
-`dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (seeded into a fresh
-jail), `supervisorBin`, `allowUnjailed`, `logFile`.
+`dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (login token seeded
+into a fresh jail), `supervisorBin`, `allowUnjailed`, `logFile`.
 
-`assistants.claude-cli`: `model`, `effort`, `claudeBinaryPath`, `oauthTokenPath` (a
-`claude setup-token` token, one line, mode 0600; or `CLAUDE_CODE_OAUTH_TOKEN`), `supervisorBin`,
-`allowUnjailed`, `logFile`, `auth`, `apiKeyPath`. The host's `ANTHROPIC_API_KEY` variable never
-reaches the CLI; a key is used only through `auth: api-key`.
+Unknown keys are refused.
 
 ### Credential modes (`assistants.claude-cli.auth`)
 
 | `auth` | Where the real credential lives | Protection |
 |---|---|---|
 | `subscription` (default) | A `claude setup-token` token is passed into the jail by name. | None: a step running in the jail can read it. |
-| `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zanco/anthropic-api-key`, mode 0600) stays on the host. The supervisor starts a local relay for the run and the jail gets only a per-run secret. | The jail holds no real credential. Needs a supervisor that supports `--credential` (a zanco release that includes the credential relay); `zanco setup` configures it. |
-| `subscription-relay` (opt-in) | Same relay, but for the setup token file (`oauthTokenPath`). | As `api-key`. Read the note below first. |
+| `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zanco/anthropic-api-key`, mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
+| `subscription-relay` (opt-in) | Same relay, for the setup token file (`oauthTokenPath`). | As `api-key`. Read the note below first. |
 
-With `auth: api-key` or `subscription-relay` the plugin only names the credential file to the
-supervisor (`--credential <kind>:<file>`); it never reads the secret. Runs with `allowUnjailed`
-have no relay and pass the credential to the CLI directly.
+The host's `ANTHROPIC_API_KEY` variable never reaches the CLI. Runs with `allowUnjailed` have
+no relay and pass the credential to the CLI directly.
 
 **Subscription note.** `subscription-relay` makes a local program substitute your Claude
 subscription token into the CLI's requests. Anthropic's Claude Code legal page says third-party
@@ -80,21 +122,79 @@ subscription. Whether a local relay for your own token falls on the allowed side
 settled with Anthropic, so this mode is off by default and is not an endorsement. Consumer plans
 are for individual, non-commercial use; use an API key for anything else.
 
+## Use in a workflow
+
+A node declares its jail under `sandbox`. The plugin validates it and fails the turn
+`misconfigured` if it is wrong. Unknown keys are refused. `${VAR}` references in `policy_path`
+and `supervisor_bin` are expanded from the turn's environment; an unset variable is an error,
+never an empty path.
+
+```yaml
+- id: curate
+  provider: claude-cli     # or agy
+  command: curate-entity
+  sandbox:
+    os: bwrap
+    policy_path: ${POLICY_PATH}
+    supervisor_bin: ${SUPERVISOR_BIN}   # or assistants.<id>.supervisorBin
+    fail_closed: true
+    budget:                             # optional per-turn limits
+      enforcement: enforce              # or report: a warning, the turn goes on
+      max_tool_calls: 12
+      max_wall_seconds: 600
+```
+
+| Key | Meaning |
+|---|---|
+| `os` | `bwrap`. Required to get a jail. |
+| `policy_path` | The supervisor's policy file. Passed through unread. |
+| `supervisor_bin` | Supervisor executable. Falls back to `supervisorBin` in the config. One of the two is required. |
+| `fail_closed` | Default `true`: if the jail cannot be built, the turn fails. |
+| `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |
+| `budget` | `enforcement`, `max_tool_calls`, `max_tool_result_bytes`, `max_single_tool_result_bytes`, `max_wall_seconds`, `forbidden_path_globs`. |
+
+A node without a jail is refused unless `assistants.<id>.allowUnjailed: true`. Archon ignores
+`sandbox` on `loop:` nodes, so a jailed turn must be a prompt or command node.
+
 Jailed sessions live under `ARCHON_PROVIDER_SESSIONS_DIR`, else
 `$XDG_RUNTIME_DIR/archon-provider-sessions/<id>/`, else `/tmp/archon-provider-sessions-<uid>/`.
 Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`.
+
+## Security model
+
+What the design provides:
+
+- The CLI runs in a bubblewrap jail built by the supervisor from your policy. It does not see
+  the rest of your home directory.
+- A node with no jail is refused by default (`allowUnjailed` is off). A jail that cannot be
+  built fails the turn (`fail_closed`).
+- With `auth: api-key` or `subscription-relay`, the jail holds no real model credential. The
+  relay forwards only Anthropic API requests.
+- A per-turn budget can stop a step that makes too many tool calls or runs too long.
+
+What it does not provide:
+
+- The jail is only as strict as the policy file and the supervisor. The plugin passes the
+  policy through unread and does not check it.
+- While a step runs, it can spend your quota through the relay.
+- Network access follows the policy. A step with network access can send anything it can read
+  to public hosts.
+- With `auth: subscription`, the token is inside the jail and a step can read it.
+- A bubblewrap jail shares the host kernel. It is not a virtual machine.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
 ```sh
 bun install
-bun run validate                 # type-check, lint, unit + conformance tests
-bun run build                    # dist/<executable>-linux-x64 + checksums.txt (--all for more targets)
+bun run validate      # type-check, lint, unit and conformance tests
+bun run build         # dist/<executable>-linux-x64 + checksums.txt (--all for more targets)
 bun scripts/install-local.ts --archon-home /tmp/some-archon-home   # test install without a release
 ```
 
-The conformance suite compiles both plugins and drives them over stdio with stub CLIs; no test
-calls a model.
+The conformance suite compiles both plugins and drives them over stdio with stub CLIs and stub
+supervisors. No test needs bubblewrap or calls a model. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
