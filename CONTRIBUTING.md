@@ -1,0 +1,47 @@
+# Contributing
+
+Pull requests are welcome. For a larger change, open an issue first.
+
+## Setup
+
+You need [Bun](https://bun.sh).
+
+```sh
+bun install
+```
+
+## Checks
+
+Run all of them before you open a pull request:
+
+```sh
+bun run type-check    # tsc --noEmit
+bun run lint          # biome check .
+bun run test          # unit tests (src/) and conformance tests (test/)
+bun run validate      # all three
+```
+
+`bun run format` applies Biome formatting. The tests use stub CLIs and stub supervisors, so they
+need no bubblewrap and no model access. CI runs the same checks on every pull request.
+
+## Commits
+
+Use conventional commit subjects, for example:
+
+```text
+feat(claude-cli): add api-key and subscription-relay auth modes
+fix(jail): never follow links or block on files in the capture root
+docs: name the upstream PR that hands ARTIFACTS_DIR to AI turns
+release: 0.3.0
+```
+
+Keep the subject short and say what changed in the body when it is not obvious.
+
+## Pull requests
+
+- Branch from `main` and keep the change focused.
+- Add or update tests with the code.
+- Update the README when a config key, a `sandbox` key or a command changes.
+- Do not commit credentials, personal paths or local data.
+
+By contributing you agree that your work is released under the [MIT license](LICENSE).
