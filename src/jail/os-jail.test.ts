@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -25,6 +26,7 @@ import {
   resolveExecutable,
   resolveSessionsRoot,
   resolveSupervisorPath,
+  sessionMarkerPath,
   writeSessionMarker,
 } from './os-jail';
 
@@ -289,15 +291,47 @@ describe('session folders', () => {
   test('prunes only expired folders below the provider root', () => {
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     const expired = createSessionFolder('prune', SESSION);
+    writeSessionMarker(expired, '/repo');
     const fresh = createSessionFolder('prune');
     const sibling = createSessionFolder('prune-sibling', SESSION);
+    const orphan = join(sessionsDir, 'prune', 'ffffffff-ffff-4fff-8fff-ffffffffffff.session.json');
+    writeFileSync(orphan, '{}');
     const outside = join(tmpRoot, 'outside-root');
     mkdirSync(outside);
     for (const directory of [expired, sibling, outside]) utimesSync(directory, old, old);
     pruneExpiredSessionFolders('prune');
     expect(existsSync(expired)).toBe(false);
+    expect(existsSync(sessionMarkerPath(expired))).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
     expect(existsSync(sibling)).toBe(true);
     expect(existsSync(outside)).toBe(true);
+  });
+
+  test('keeps the marker outside the capture root the jailed CLI can write', () => {
+    const directory = createSessionFolder('marker', SESSION);
+    mkdirSync(join(directory, 'author-home'));
+    // The CLI plants a symlink where the marker used to live, aimed at a host file.
+    const victim = join(tmpRoot, 'victim.conf');
+    writeFileSync(victim, 'IMPORTANT-HOST-DATA\n');
+    symlinkSync(victim, join(directory, 'session.json'));
+    writeSessionMarker(directory, '/repo');
+    expect(readFileSync(victim, 'utf8')).toBe('IMPORTANT-HOST-DATA\n');
+    expect(sessionMarkerPath(directory)).toBe(
+      join(sessionsDir, 'marker', `${SESSION}.session.json`)
+    );
+    expect(JSON.parse(readFileSync(sessionMarkerPath(directory), 'utf8'))).toEqual({
+      cwd: '/repo',
+    });
+    expect(statSync(sessionMarkerPath(directory)).mode & 0o777).toBe(0o600);
+  });
+
+  test('ignores a marker forged inside the capture root', () => {
+    const directory = createSessionFolder('forged', SESSION);
+    mkdirSync(join(directory, 'author-home'));
+    writeFileSync(join(directory, 'session.json'), JSON.stringify({ cwd: '/repo' }));
+    expect(() => openSessionFolder('forged', SESSION, '/repo', 'Demo session')).toThrow(
+      /no retained capture root/
+    );
   });
 });

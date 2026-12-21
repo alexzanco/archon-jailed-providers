@@ -14,6 +14,7 @@ import {
 import type { ProviderLogSink } from '@archon/provider-contract/plugin';
 import { type BudgetExceeded, BudgetFuse } from '../fuse/budget-fuse';
 import { resolveBudget } from '../fuse/resolve';
+import { readCapturedText } from '../jail/capture-fs';
 import { misconfigured, previewText, TurnFailure } from '../jail/failure';
 import { configurePluginLog, pluginLog } from '../jail/log';
 import {
@@ -160,10 +161,9 @@ export class AgyProvider implements IAgentProvider {
         capture.resumed && resumeSessionId
           ? agyTranscriptPath(jailedAppDataDir(capture.directory), resumeSessionId)
           : undefined;
-      const initialOffset =
-        resumedTranscript && existsSync(resumedTranscript)
-          ? readFileSync(resumedTranscript, 'utf8').length
-          : 0;
+      const initialOffset = resumedTranscript
+        ? (readIfExists(resumedTranscript, capture.directory)?.length ?? 0)
+        : 0;
       const tokensBefore =
         capture.resumed && resumeSessionId
           ? readTokenTotals(capture.directory, resumeSessionId)
@@ -224,7 +224,8 @@ export class AgyProvider implements IAgentProvider {
         yield* tools.cancelOpen();
         if (stopped.kind === 'cancel') {
           conversationId =
-            agyConversationIdFromLog(readIfExists(capture.logFilePath)) ?? conversationId;
+            agyConversationIdFromLog(readIfExists(capture.logFilePath, capture.directory) ?? '') ??
+            conversationId;
           retainSession(capture, plan, cwd, conversationId ?? resumeSessionId);
           pluginLog().info('agy.turn_cancelled', {});
           return;
@@ -233,7 +234,7 @@ export class AgyProvider implements IAgentProvider {
       }
 
       const exit = await proc.exited;
-      const logText = readIfExists(capture.logFilePath);
+      const logText = readIfExists(capture.logFilePath, capture.directory) ?? '';
       conversationId = agyConversationIdFromLog(logText) ?? conversationId;
       yield* tools.cancelOpen();
       const text = classifyExit(plan, exit, proc.stdout(), proc.stderr(), logText);
@@ -282,7 +283,14 @@ export class AgyProvider implements IAgentProvider {
       yield* tools.cancelOpen();
       const sessionId = conversationId ?? resumeSessionId;
       if (capture && plan) {
-        yield* finishCapture(capture, plan, cwd, sessionId, env, readIfExists(capture.logFilePath));
+        yield* finishCapture(
+          capture,
+          plan,
+          cwd,
+          sessionId,
+          env,
+          readIfExists(capture.logFilePath, capture.directory) ?? ''
+        );
       }
       await pluginLog().host('error', { failureClass: failure.failureClass });
       yield failedResult(failure, capture?.retain ? sessionId : undefined);
@@ -653,7 +661,7 @@ function* finishCapture(
     { source: agyConversationDatabasePath(appDataDir, sessionId), name: `${sessionId}.db` },
   ];
   try {
-    const written = copyTranscripts(target, files);
+    const written = copyTranscripts(target, files, plan.supervisor ? capture.directory : undefined);
     pluginLog().info('agy.transcript_copied', { target, files: written.length });
   } catch (error) {
     pluginLog().warn('agy.transcript_copy_failed', { err: error, target });
@@ -674,16 +682,15 @@ function retainSession(
 ): void {
   if (!plan.supervisor || !sessionId || !isSessionId(sessionId)) return;
   try {
-    writeSessionMarker(capture.directory, cwd);
     if (!capture.resumed) {
-      // On failure the folder stays pending: the turn stands, but a later resume of this
-      // conversation fails misconfigured with a clear message.
+      // On failure the folder stays pending and unmarked: the turn stands, but a later
+      // resume of this conversation fails misconfigured with a clear message.
       const claimed = claimSessionFolder(AGY_PROVIDER_ID, capture.directory, sessionId);
-      if (claimed) {
-        capture.directory = claimed;
-        capture.resumed = true;
-      }
+      if (!claimed) return;
+      capture.directory = claimed;
+      capture.resumed = true;
     }
+    writeSessionMarker(capture.directory, cwd);
   } catch (error) {
     pluginLog().warn('agy.session_marker_failed', { err: error });
   }
@@ -693,7 +700,8 @@ function retainSession(
 function readTokenTotals(captureRoot: string, conversationId: string): AgyTokenTotals | undefined {
   try {
     return readAgyTokenTotals(
-      agyConversationDatabasePath(jailedAppDataDir(captureRoot), conversationId)
+      agyConversationDatabasePath(jailedAppDataDir(captureRoot), conversationId),
+      captureRoot
     );
   } catch (error) {
     pluginLog().warn('agy.token_usage_read_failed', { err: error });
@@ -701,11 +709,16 @@ function readTokenTotals(captureRoot: string, conversationId: string): AgyTokenT
   }
 }
 
-function readIfExists(path: string): string {
+/**
+ * A file the CLI writes below the capture root (its log, its transcript), read without
+ * following symlinks or blocking on a FIFO. Undefined when missing or refused.
+ */
+function readIfExists(path: string, captureRoot: string): string | undefined {
   try {
-    return existsSync(path) ? readFileSync(path, 'utf8') : '';
-  } catch {
-    return '';
+    return readCapturedText(path, captureRoot);
+  } catch (error) {
+    pluginLog().warn('agy.capture_read_refused', { err: error });
+    return undefined;
   }
 }
 

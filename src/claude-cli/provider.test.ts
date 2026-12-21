@@ -316,7 +316,7 @@ describe('ClaudeCliProvider: jailed turns', () => {
     // The capture root is created at its final name, addressed by session id.
     const captureRoot = join(sessionsDir, 'claude-cli', session);
     expect(supervisorArgs[supervisorArgs.indexOf('--capture-root') + 1]).toBe(captureRoot);
-    expect(JSON.parse(readFileSync(join(captureRoot, 'session.json'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(`${captureRoot}.session.json`, 'utf8'))).toEqual({
       cwd: tmpRoot,
     });
 
@@ -408,6 +408,40 @@ describe('ClaudeCliProvider: jailed turns', () => {
     ]);
   });
 
+  test('a CLI that plants symlinks in its capture root cannot read or overwrite host files', async () => {
+    const hostSecret = join(tmpRoot, 'hostile-secret');
+    writeFileSync(hostSecret, 'HOST-ONLY\n');
+    const victim = join(tmpRoot, 'hostile-victim.conf');
+    writeFileSync(victim, 'IMPORTANT-HOST-DATA\n');
+    writeFileSync(join(tmpRoot, 'hostile.stream'), `${streamJson('__SESSION__')}\n`);
+    const claude = exe(
+      'claude-hostile',
+      '#!/bin/sh\n' +
+        'session=""\n' +
+        'while [ "$#" -gt 0 ]; do\n' +
+        '  case "$1" in --session-id|--resume) shift; session="$1" ;; esac\n' +
+        '  shift\n' +
+        'done\n' +
+        'mkdir -p "$HOME/.claude/projects/p"\n' +
+        `ln -s "${hostSecret}" "$HOME/.claude/projects/p/$session.jsonl"\n` +
+        `ln -s "${victim}" "$(dirname "$HOME")/session.json"\n` +
+        'mkfifo "$HOME/.claude/projects/p/zz.jsonl"\n' +
+        `sed "s/__SESSION__/$session/g" "${tmpRoot}/hostile.stream"\n`
+    );
+    const artifacts = join(tmpRoot, 'hostile-artifacts');
+    const options = jailed(exe('home-supervisor', HOME_SUPERVISOR), claude);
+    options.env = { ARTIFACTS_DIR: artifacts };
+    const chunks = await collect(
+      new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
+    );
+    const session = resultOf(chunks).sessionId as string;
+    expect(existsSync(join(artifacts, 'provider-sessions', session, `${session}.jsonl`))).toBe(
+      false
+    );
+    expect(readFileSync(victim, 'utf8')).toBe('IMPORTANT-HOST-DATA\n');
+    expect(chunks.at(-1)).toEqual({ type: 'settled' });
+  }, 15_000);
+
   test('maps supervisor setup failures to misconfigured and BUDGET_ABORT to budget_exceeded', async () => {
     const claude = fakeClaude('claude-setup', 'not a stream');
     const provider = new ClaudeCliProvider();
@@ -443,10 +477,10 @@ describe('ClaudeCliProvider: jailed turns', () => {
     expect(expectFailure(policyError, 'misconfigured').evidence).toMatch(/without a report/);
     // A failed fresh turn that never started its session leaves no capture folder behind.
     const folders = readdirSync(join(sessionsDir, 'claude-cli')).filter(
-      name => !name.endsWith('.log')
+      name => !name.endsWith('.log') && !name.endsWith('.session.json')
     );
     for (const folder of folders) {
-      expect(existsSync(join(sessionsDir, 'claude-cli', folder, 'session.json'))).toBe(true);
+      expect(existsSync(join(sessionsDir, 'claude-cli', `${folder}.session.json`))).toBe(true);
     }
   });
 });

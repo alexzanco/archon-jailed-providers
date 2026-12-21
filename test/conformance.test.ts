@@ -321,7 +321,7 @@ describe('claude-cli plugin conformance', () => {
     expect(second.at(-1)).toEqual({ type: 'settled' });
     // Only the resumed turn's events stream, never the earlier turn's tool calls.
     expect(second.filter(chunk => chunk.type === 'tool_call')).toHaveLength(0);
-    expect(existsSync(join(sessionsDir, 'claude-cli', session, 'session.json'))).toBe(true);
+    expect(existsSync(join(sessionsDir, 'claude-cli', `${session}.session.json`))).toBe(true);
   }, 60_000);
 
   test('reports credential states without echoing the token', async () => {
@@ -458,7 +458,7 @@ describe('agy plugin conformance', () => {
     const second = await collect(turn('agy', agyEnv('plain'), jailed(), session));
     expect(second.at(-2)).toMatchObject({ type: 'result', sessionId: session, resumed: true });
     expect(second.filter(chunk => chunk.type === 'tool_call')).toHaveLength(0);
-    expect(existsSync(join(sessionsDir, 'agy', session, 'session.json'))).toBe(true);
+    expect(existsSync(join(sessionsDir, 'agy', `${session}.session.json`))).toBe(true);
   }, 60_000);
 });
 

@@ -10,11 +10,11 @@ import {
   type Stats,
   statSync,
   utimesSync,
-  writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { sessionPreview } from '@archon/provider-contract';
+import { writePrivateFile } from './capture-fs';
 import { misconfigured } from './failure';
 import { pluginLog } from './log';
 
@@ -75,9 +75,11 @@ import { pluginLog } from './log';
  * The root is created 0700 and refused when it is a symlink, not a directory, owned by
  * another user, or open to group/other: in a shared /tmp anyone could otherwise
  * pre-create it.
- * A resume opens `<sessionId>` directly; nothing scans for it. A provider that only learns
- * its session id during the run (agy) starts in a `.pending-*` folder and renames it once
- * the id is known. Folders untouched for longer than `ARCHON_PROVIDER_SESSION_RETENTION_MS`
+ * A resume opens `<sessionId>` directly; nothing scans for it. Its marker,
+ * `<sessionId>.session.json` (the working directory it belongs to), sits next to the
+ * folder, never inside it: the folder is the capture root, which the jailed CLI can write.
+ * A provider that only learns its session id during the run (agy) starts in a `.pending-*`
+ * folder and renames it once the id is known. Folders untouched for longer than `ARCHON_PROVIDER_SESSION_RETENTION_MS`
  * (default 7 days) are pruned. Both runtime locations are usually tmpfs, so sessions do
  * not survive a reboot.
  */
@@ -174,7 +176,8 @@ export function buildSupervisedCommand(input: SupervisedCommandInput): {
 export const SESSIONS_DIR_ENV = 'ARCHON_PROVIDER_SESSIONS_DIR';
 export const SESSION_RETENTION_ENV = 'ARCHON_PROVIDER_SESSION_RETENTION_MS';
 const DEFAULT_SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const SESSION_MARKER = 'session.json';
+/** Suffix of `<root>/<sessionId>.session.json`, the marker kept next to a session folder. */
+const SESSION_MARKER_SUFFIX = '.session.json';
 const PENDING_PREFIX = '.pending-';
 /** Session ids name folders, so only plain UUIDs are accepted. */
 export const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -321,9 +324,17 @@ export function claimSessionFolder(
   }
 }
 
+/**
+ * The marker of a session folder: next to it in the plugin-only provider root, not inside the
+ * capture root, where the jailed CLI could replace it or plant a symlink in its place.
+ */
+export function sessionMarkerPath(directory: string): string {
+  return `${directory}${SESSION_MARKER_SUFFIX}`;
+}
+
 /** Record which working directory a session belongs to and refresh its age. */
 export function writeSessionMarker(directory: string, cwd: string): void {
-  writeFileSync(join(directory, SESSION_MARKER), JSON.stringify({ cwd }), { mode: 0o600 });
+  writePrivateFile(sessionMarkerPath(directory), JSON.stringify({ cwd }));
   // Pruning uses the folder mtime, so every completed turn extends its lifetime.
   const now = new Date();
   utimesSync(directory, now, now);
@@ -333,16 +344,26 @@ export function writeSessionMarker(directory: string, cwd: string): void {
 export function pruneExpiredSessionFolders(providerId: string, now = Date.now()): void {
   const root = providerSessionsRoot(providerId);
   const retentionMs = sessionRetentionMs();
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
+  const entries = readdirSync(root, { withFileTypes: true });
+  const kept = new Set<string>();
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const directory = join(root, entry.name);
     try {
       if (now - statSync(directory).mtimeMs > retentionMs) {
         rmSync(directory, { recursive: true, force: true });
+      } else {
+        kept.add(entry.name);
       }
     } catch (error) {
       pluginLog().warn('os_jail.session_prune_failed', { err: error, sessionDir: directory });
     }
+  }
+  // A marker goes with its folder.
+  for (const entry of entries) {
+    if (!entry.name.endsWith(SESSION_MARKER_SUFFIX)) continue;
+    if (kept.has(entry.name.slice(0, -SESSION_MARKER_SUFFIX.length))) continue;
+    rmSync(join(root, entry.name), { force: true });
   }
 }
 
@@ -353,7 +374,7 @@ function sessionRetentionMs(): number {
 
 function readSessionMarker(directory: string): { cwd: string } | undefined {
   try {
-    const value: unknown = JSON.parse(readFileSync(join(directory, SESSION_MARKER), 'utf8'));
+    const value: unknown = JSON.parse(readFileSync(sessionMarkerPath(directory), 'utf8'));
     if (
       value &&
       typeof value === 'object' &&

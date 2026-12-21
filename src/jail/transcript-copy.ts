@@ -1,5 +1,6 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
+import { readCapturedBytes, writePrivateFile } from './capture-fs';
 import { isSessionId, resolveSessionsRoot } from './os-jail';
 
 /**
@@ -35,21 +36,42 @@ export interface TranscriptFile {
  * Copy the named files (transcripts, AGY's conversation database) into `target`. Only the
  * listed regular files are copied, never a directory: the capture root also holds the
  * seeded login token, which must never leave it. Files are written private (0600).
- * Returns the paths written. Throws on I/O errors; callers treat that as a warning.
+ *
+ * Sources are written by the CLI, so with `root` (the capture root of a jailed run) they
+ * are read without following symlinks and must resolve inside `root`; a symlink, FIFO or
+ * other non-regular file is refused, never copied. Missing files are skipped.
+ * Returns the paths written. Throws on I/O errors and refusals; callers treat that as a
+ * warning.
  */
-export function copyTranscripts(target: string, files: readonly TranscriptFile[]): string[] {
+export function copyTranscripts(
+  target: string,
+  files: readonly TranscriptFile[],
+  root?: string
+): string[] {
   const written: string[] = [];
   for (const file of files) {
-    if (!existsSync(file.source) || !statSync(file.source).isFile()) continue;
     const name = file.name ?? basename(file.source);
     if (name.split('/').some(part => part === '..' || part === '')) {
       throw new Error(`refusing to copy to unsafe name ${name}`);
     }
+    const bytes = readCapturedBytes(file.source, root);
+    if (bytes === undefined) continue;
     const destination = join(target, name);
     mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-    copyFileSync(file.source, destination);
-    chmodSync(destination, 0o600);
+    assertRealDirectoryBelow(target, dirname(destination));
+    writePrivateFile(destination, bytes);
     written.push(destination);
   }
   return written;
+}
+
+/** `directory` must be `target` or below it without passing through a symlink. */
+function assertRealDirectoryBelow(target: string, directory: string): void {
+  if (lstatSync(target).isSymbolicLink()) {
+    throw new Error(`refusing to copy into ${target}: it is a symlink`);
+  }
+  const rel = relative(realpathSync(target), realpathSync(directory));
+  if (rel.startsWith('..') || rel.startsWith('/') || rel !== relative(target, directory)) {
+    throw new Error(`refusing to copy into ${directory}: it resolves outside ${target}`);
+  }
 }

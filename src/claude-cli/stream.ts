@@ -1,6 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TokenUsage } from '@archon/provider-contract';
+import { readCapturedText } from '../jail/capture-fs';
+import { pluginLog } from '../jail/log';
 
 /**
  * `claude -p --output-format stream-json` prints one JSON event per line; its transcript in
@@ -134,7 +136,8 @@ export async function* tailTranscripts(
   for (;;) {
     const finished = done;
     for (const file of transcriptFiles(projects)) {
-      const text = readFileSync(file, 'utf8');
+      const text = readTranscript(file, captureRoot);
+      if (text === undefined) continue;
       const lines = completeLines(text, offsets.get(file) ?? 0, finished);
       offsets.set(file, lines.offset);
       for (const line of lines.lines) yield* claudeEvents(line);
@@ -147,7 +150,25 @@ export async function* tailTranscripts(
 /** The current end of every transcript in a jailed HOME; take it before the CLI starts. */
 export function transcriptOffsets(captureRoot: string): Map<string, number> {
   const projects = join(captureRoot, 'author-home', '.claude', 'projects');
-  return new Map(transcriptFiles(projects).map(file => [file, readFileSync(file, 'utf8').length]));
+  const offsets = new Map<string, number>();
+  for (const file of transcriptFiles(projects)) {
+    const text = readTranscript(file, captureRoot);
+    if (text !== undefined) offsets.set(file, text.length);
+  }
+  return offsets;
+}
+
+/**
+ * A transcript in the jailed HOME, read without following symlinks or blocking on a FIFO
+ * (the CLI can plant either). Undefined when it is gone or refused; a refusal is logged.
+ */
+function readTranscript(file: string, captureRoot: string): string | undefined {
+  try {
+    return readCapturedText(file, captureRoot);
+  } catch (error) {
+    pluginLog().warn('claude_cli.transcript_refused', { err: error });
+    return undefined;
+  }
 }
 
 /** Every `<session>.jsonl` below `<home>/.claude/projects/<project>/`. */
@@ -157,8 +178,9 @@ export function transcriptFiles(projects: string): string[] {
   for (const entry of readdirSync(projects, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(projects, entry.name);
-    for (const file of readdirSync(dir)) {
-      if (file.endsWith('.jsonl')) files.push(join(dir, file));
+    // Regular files only: a symlink or FIFO is never listed (and reads refuse them anyway).
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (file.isFile() && file.name.endsWith('.jsonl')) files.push(join(dir, file.name));
     }
   }
   return files.sort();
