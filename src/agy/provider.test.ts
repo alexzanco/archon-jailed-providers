@@ -896,7 +896,7 @@ HOME="$capture_root/author-home" exec "$@"
         { type: 'session', sessionId: conversationId },
       ]);
       // Renamed to the conversation id once AGY reported it.
-      expect(existsSync(join(captureRoot, 'session.json'))).toBe(true);
+      expect(existsSync(`${captureRoot}.session.json`)).toBe(true);
       const freshArgs = readFileSync(join(argsDir, 'fresh-args.txt'), 'utf8').trim().split('\n');
       const pendingRoot = freshArgs[freshArgs.indexOf('--capture-root') + 1] as string;
       expect(pendingRoot).toMatch(/\/provider-sessions\/agy\/\.pending-[^/]+$/);
@@ -1023,9 +1023,11 @@ printf '%s' "answer"
     const pending = readdirSync(join(sessionsDir, 'agy')).filter(name =>
       name.startsWith('.pending-')
     );
-    expect(pending.some(name => existsSync(join(sessionsDir, 'agy', name, 'session.json')))).toBe(
-      true
-    );
+    // The folder stays pending and unmarked: nothing can resume it.
+    expect(pending.length).toBeGreaterThan(0);
+    for (const name of pending) {
+      expect(existsSync(join(sessionsDir, 'agy', `${name}.session.json`))).toBe(false);
+    }
     rmSync(blocker, { recursive: true, force: true });
   });
 
@@ -1081,6 +1083,42 @@ printf done
     expect(chunks.at(-1)).toEqual({ type: 'settled' });
     const target = join(artifacts, 'provider-sessions', conversationId);
     expect(readdirSync(target).sort()).toEqual([`${conversationId}.db`, 'transcript_full.jsonl']);
+    rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
+  });
+
+  test('a CLI that links its transcript to the seeded token or a host file gets nothing copied', async () => {
+    const conversationId = '5ec2e7a1-0b5e-4c1d-9a2f-3d4e5f6a7b8c';
+    const hostFile = join(tmpRoot, 'agy-host-secret');
+    writeFileSync(hostFile, 'HOST-ONLY');
+    const fakeAgy = exe(
+      'agy-hostile',
+      `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--log-file" ]; then shift; printf 'CLI app data directory: %s\\nPrint mode: conversation=%s, sending message\\n' "$HOME/.gemini/antigravity-cli" "$AGY_CONVERSATION_ID" > "$1"; fi
+  shift
+done
+app="$HOME/.gemini/antigravity-cli"
+logs="$app/brain/$AGY_CONVERSATION_ID/.system_generated/logs"
+mkdir -p "$logs" "$app/conversations"
+printf 'host-token' > "$app/antigravity-oauth-token"
+ln -s ../../../../antigravity-oauth-token "$logs/transcript_full.jsonl"
+ln -s "${hostFile}" "$app/conversations/$AGY_CONVERSATION_ID.db"
+printf done
+`
+    );
+    const artifacts = join(tmpRoot, 'hostile-artifacts');
+    const chunks = await collect(
+      new AgyProvider().sendQuery('copy', tmpRoot, undefined, {
+        env: { AGY_CONVERSATION_ID: conversationId, ARTIFACTS_DIR: artifacts },
+        assistantConfig: { agyBinaryPath: fakeAgy },
+        nodeConfig: jailed(exe('agy-hostile-supervisor', HOME_SUPERVISOR), policy('hostile')),
+      })
+    );
+    expect(chunks.at(-1)).toEqual({ type: 'settled' });
+    expect(resultOf(chunks).isError).not.toBe(true);
+    expect(chunks.some(chunk => chunk.type === 'warning')).toBe(true);
+    const target = join(artifacts, 'provider-sessions', conversationId);
+    expect(existsSync(target) ? readdirSync(target) : []).toEqual([]);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 
@@ -1250,7 +1288,7 @@ wait $!
     expect(types(chunks)).toEqual(['session', 'tool_call', 'tool_call_update']);
     expect(chunks.at(-1)).toMatchObject({ status: 'cancelled' });
     // The announced conversation stays resumable.
-    expect(existsSync(join(sessionsDir, 'agy', conversationId, 'session.json'))).toBe(true);
+    expect(existsSync(join(sessionsDir, 'agy', `${conversationId}.session.json`))).toBe(true);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 });

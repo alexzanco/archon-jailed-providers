@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readCapturedText } from '../jail/capture-fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
@@ -64,14 +64,14 @@ export async function* tailAgyTranscript(input: {
   for (;;) {
     const finished = done;
     if (!location) {
-      const logText = await readTextIfExists(input.logFilePath);
+      const logText = readTextIfExists(input.logFilePath, input.captureRoot);
       if (logText) {
         location = resolveTranscriptLocation(logText, input.captureRoot);
         if (location) yield { kind: 'session', conversationId: location.conversationId };
       }
     }
     if (location && input.toolEvents) {
-      const next = await readNewText(location.transcriptPath, offset);
+      const next = readNewText(location.transcriptPath, offset, input.captureRoot);
       if (next) {
         offset = next.offset;
         yield* parser.parseText(next.text);
@@ -84,7 +84,7 @@ export async function* tailAgyTranscript(input: {
 
 /** All tool events of a finished transcript (tests and offline replay). */
 export async function readAgyTranscriptEvents(transcriptPath: string): Promise<AgyEvent[]> {
-  const text = await readTextIfExists(transcriptPath);
+  const text = readTextIfExists(transcriptPath);
   if (!text) return [];
   return new AgyTranscriptParser().parseText(text.endsWith('\n') ? text : `${text}\n`);
 }
@@ -172,20 +172,25 @@ function isPathBelow(candidate: string, root: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !rel.includes('../');
 }
 
-async function readTextIfExists(path: string): Promise<string | undefined> {
+/**
+ * The CLI writes these files, so they are read without following symlinks or blocking on a
+ * FIFO; with `captureRoot` they must also resolve inside it. Missing or refused: undefined.
+ */
+function readTextIfExists(path: string, captureRoot?: string): string | undefined {
   if (!path) return undefined;
   try {
-    return await readFile(path, 'utf8');
+    return readCapturedText(path, captureRoot);
   } catch {
     return undefined;
   }
 }
 
-async function readNewText(
+function readNewText(
   path: string,
-  offset: number
-): Promise<{ text: string; offset: number } | undefined> {
-  const text = await readTextIfExists(path);
+  offset: number,
+  captureRoot?: string
+): { text: string; offset: number } | undefined {
+  const text = readTextIfExists(path, captureRoot);
   if (text === undefined || text.length <= offset) return undefined;
   return { text: text.slice(offset), offset: text.length };
 }

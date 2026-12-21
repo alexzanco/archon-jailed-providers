@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -103,5 +104,44 @@ describe('agyTurnTokenUsage', () => {
         { newInput: 30, cachedInput: 18, output: 8, steps: 2 }
       )
     ).toEqual({ input: 104, output: 2, total: 106 });
+  });
+});
+
+describe('readAgyTokenTotals on a jailed capture root', () => {
+  const usage = step([
+    [1, 7],
+    [2, 100],
+    [3, 20],
+    [5, 30],
+  ]);
+
+  test('reads a snapshot that includes the uncheckpointed write-ahead log', () => {
+    const root = join(tmpRoot, 'capture-wal');
+    mkdirSync(root);
+    const path = join(root, 'conversation.db');
+    const writer = new Database(path, { create: true });
+    writer.run('PRAGMA journal_mode = WAL');
+    writer.run('PRAGMA wal_autocheckpoint = 0');
+    writer.run('CREATE TABLE gen_metadata (idx INTEGER, data BLOB)');
+    writer.run('INSERT INTO gen_metadata VALUES (?, ?)', [0, usage]);
+    // Still open: the rows live only in conversation.db-wal.
+    expect(readAgyTokenTotals(path, root)).toEqual({
+      newInput: 100,
+      cachedInput: 30,
+      output: 20,
+      steps: 1,
+    });
+    writer.close();
+  });
+
+  test('refuses a database symlinked out of the capture root, or a FIFO', () => {
+    const root = join(tmpRoot, 'capture-hostile');
+    mkdirSync(root);
+    const hostDatabase = writeDatabase('host.db', [usage]);
+    symlinkSync(hostDatabase, join(root, 'link.db'));
+    expect(() => readAgyTokenTotals(join(root, 'link.db'), root)).toThrow(/symlink/);
+    expect(spawnSync('mkfifo', [join(root, 'fifo.db')]).status).toBe(0);
+    expect(() => readAgyTokenTotals(join(root, 'fifo.db'), root)).toThrow(/not a regular file/);
+    expect(readAgyTokenTotals(join(root, 'missing.db'), root)).toBeUndefined();
   });
 });

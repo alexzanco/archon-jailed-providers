@@ -1,8 +1,10 @@
 import { Database } from 'bun:sqlite';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { TokenUsage } from '@archon/provider-contract';
+import { readCapturedBytes, writePrivateFile } from '../jail/capture-fs';
 
 /**
  * AGY does not print token usage. It records one protobuf message per model
@@ -29,9 +31,36 @@ export function jailedAppDataDir(captureRoot: string): string {
   return join(captureRoot, 'author-home', '.gemini', 'antigravity-cli');
 }
 
-/** Sum the token counts of every recorded step. Undefined when there is no database. */
-export function readAgyTokenTotals(databasePath: string): AgyTokenTotals | undefined {
-  if (!existsSync(databasePath)) return undefined;
+/**
+ * Sum the token counts of every recorded step. Undefined when there is no database.
+ *
+ * With `captureRoot` (a jailed run's database, which the CLI could have swapped for a
+ * symlink or FIFO, or surrounded with planted `-wal`/`-shm` links that SQLite would open by
+ * name), the database and its write-ahead log are first copied, without following symlinks,
+ * into a private temporary folder, and only that copy is opened.
+ */
+export function readAgyTokenTotals(
+  databasePath: string,
+  captureRoot?: string
+): AgyTokenTotals | undefined {
+  if (captureRoot === undefined) {
+    return existsSync(databasePath) ? sumTokenTotals(databasePath) : undefined;
+  }
+  const database = readCapturedBytes(databasePath, captureRoot);
+  if (database === undefined) return undefined;
+  const snapshot = mkdtempSync(join(tmpdir(), 'archon-agy-tokens-'));
+  try {
+    const copy = join(snapshot, 'conversation.db');
+    writePrivateFile(copy, database);
+    const wal = readCapturedBytes(`${databasePath}-wal`, captureRoot);
+    if (wal !== undefined) writePrivateFile(`${copy}-wal`, wal);
+    return sumTokenTotals(copy);
+  } finally {
+    rmSync(snapshot, { recursive: true, force: true });
+  }
+}
+
+function sumTokenTotals(databasePath: string): AgyTokenTotals {
   const database = new Database(databasePath, { readonly: true });
   try {
     const rows = database

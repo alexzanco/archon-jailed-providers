@@ -653,7 +653,7 @@ function* copyTranscript(
     const files = transcriptFiles(join(home, '.claude', 'projects'))
       .filter(file => basename(file) === `${sessionId}.jsonl`)
       .map(source => ({ source }));
-    const written = copyTranscripts(target, files);
+    const written = copyTranscripts(target, files, capture?.directory);
     pluginLog().info('claude_cli.transcript_copied', { target, files: written.length });
   } catch (error) {
     pluginLog().warn('claude_cli.transcript_copy_failed', { err: error, target });
