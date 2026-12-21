@@ -710,3 +710,130 @@ describe('ClaudeCliProvider: credentials', () => {
     expect(existsSync(join(tmpRoot, 'claude-cred.args'))).toBe(false);
   });
 });
+
+describe('ClaudeCliProvider: credential relay modes', () => {
+  const KEY = 'sk-ant-api03-relay-test-key';
+  const keyFile = (mode = 0o600): string => {
+    const path = join(tmpRoot, `api-key-${mode.toString(8)}`);
+    writeFileSync(path, `${KEY}\n`);
+    chmodSync(path, mode);
+    return path;
+  };
+  const tokenFile = (): string => {
+    const path = join(tmpRoot, 'relay-token');
+    writeFileSync(path, `${TOKEN}\n`);
+    chmodSync(path, 0o600);
+    return path;
+  };
+  const passed = (args: string[]): string[] => args.filter((_, i) => args[i - 1] === '--pass-env');
+
+  test('api-key: the supervisor is told the key file; no real credential is passed or on argv', async () => {
+    const claude = fakeClaude('claude-relay-key');
+    const supervisor = fakeSupervisor('supervisor-relay-key');
+    const path = keyFile();
+    const options = jailed(supervisor, claude);
+    options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath: path };
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+
+    const chunks = await collect(
+      new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
+    );
+    resultOf(chunks);
+    const args = lines('supervisor-relay-key.args');
+    expect(args[args.indexOf('--credential') + 1]).toBe(`anthropic-api-key:${path}`);
+    expect(args.indexOf('--credential')).toBeLessThan(args.indexOf('--'));
+    expect(passed(args)).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(passed(args)).not.toContain('ANTHROPIC_API_KEY');
+    expect(args.join(' ')).not.toContain(KEY);
+    const childEnv = readFileSync(join(tmpRoot, 'claude-relay-key.env'), 'utf8');
+    expect(childEnv).not.toContain(KEY);
+    expect(childEnv).not.toContain('must-not-leak');
+    expect(childEnv).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(childEnv).toContain('IS_SANDBOX=1');
+  });
+
+  test('api-key: a missing or group-readable key file fails auth before the CLI starts', async () => {
+    const claude = fakeClaude('claude-relay-nokey');
+    const supervisor = fakeSupervisor('supervisor-relay-nokey');
+    for (const apiKeyPath of [join(tmpRoot, 'absent-key'), keyFile(0o644)]) {
+      const options = jailed(supervisor, claude);
+      options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath };
+      const chunks = await collect(
+        new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
+      );
+      expect(expectFailure(chunks, 'auth').evidence).toMatch(/no API key file/);
+    }
+    expect(existsSync(join(tmpRoot, 'claude-relay-nokey.args'))).toBe(false);
+  });
+
+  test('subscription-relay: the token file is relayed, not passed', async () => {
+    const claude = fakeClaude('claude-relay-token');
+    const supervisor = fakeSupervisor('supervisor-relay-token');
+    const path = tokenFile();
+    const options = jailed(supervisor, claude);
+    options.assistantConfig = {
+      claudeBinaryPath: claude,
+      auth: 'subscription-relay',
+      oauthTokenPath: path,
+    };
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    resultOf(await collect(new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)));
+    const args = lines('supervisor-relay-token.args');
+    expect(args[args.indexOf('--credential') + 1]).toBe(`claude-setup-token:${path}`);
+    expect(passed(args)).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(readFileSync(join(tmpRoot, 'claude-relay-token.env'), 'utf8')).not.toContain(TOKEN);
+  });
+
+  test('subscription-relay refuses a token that only lives in the environment', async () => {
+    const claude = fakeClaude('claude-relay-envtoken');
+    const options = jailed(fakeSupervisor('supervisor-relay-envtoken'), claude);
+    options.assistantConfig = { claudeBinaryPath: claude, auth: 'subscription-relay' };
+    // CLAUDE_CODE_OAUTH_TOKEN is set by beforeEach: the supervisor could not read it.
+    const chunks = await collect(
+      new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
+    );
+    expect(expectFailure(chunks, 'auth').evidence).toMatch(/needs the setup token in a file/);
+  });
+
+  test('the default stays the original pass-through and sends no --credential', async () => {
+    const claude = fakeClaude('claude-relay-default');
+    const supervisor = fakeSupervisor('supervisor-relay-default');
+    resultOf(
+      await collect(
+        new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, jailed(supervisor, claude))
+      )
+    );
+    const args = lines('supervisor-relay-default.args');
+    expect(args).not.toContain('--credential');
+    expect(passed(args)).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+  });
+
+  test('allowUnjailed api-key hands the key to the CLI directly (documented as unprotected)', async () => {
+    const claude = fakeClaude('claude-relay-unjailed');
+    const options = unjailed(claude);
+    options.assistantConfig = {
+      allowUnjailed: true,
+      claudeBinaryPath: claude,
+      auth: 'api-key',
+      apiKeyPath: keyFile(),
+    };
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    resultOf(await collect(new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)));
+    expect(readFileSync(join(tmpRoot, 'claude-relay-unjailed.env'), 'utf8')).toContain(
+      `ANTHROPIC_API_KEY=${KEY}`
+    );
+  });
+
+  test('checkCredential in api-key mode looks at the key file, not the setup token', async () => {
+    const provider = new ClaudeCliProvider();
+    const claude = fakeClaude('claude-relay-check');
+    const check = (apiKeyPath: string) =>
+      provider.checkCredential({
+        assistantConfig: { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath },
+        env: {},
+      });
+    expect((await check(keyFile())).state).toBe('usable');
+    expect((await check(join(tmpRoot, 'absent-key'))).state).toBe('not_connected');
+    expect((await check(keyFile(0o644))).state).toBe('unusable');
+  });
+});

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { misconfigured } from '../jail/failure';
 import { formatIssues } from '../jail/sandbox';
+import { AUTH_MODES } from './auth';
 
 /** Effort values `claude --effort` accepts. */
 export const CLAUDE_CLI_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -17,6 +18,16 @@ export const claudeCliConfigSchema = z.strictObject({
   effort: z.enum(CLAUDE_CLI_EFFORTS).optional(),
   /** The `claude` binary. Overrides `CLAUDE_BIN_PATH` and PATH. */
   claudeBinaryPath: z.string().min(1).optional(),
+  /**
+   * How the CLI authenticates. `subscription` (default): the setup token is handed into the
+   * jail. `api-key`: the key stays on the host and the supervisor relays it, so the jail holds
+   * no real credential (needs a `zanco-sandbox` with `--credential`; run `zanco setup`).
+   * `subscription-relay`: the same relay for the setup token. Opt-in: see the README note on
+   * Anthropic's terms before using it.
+   */
+  auth: z.enum(AUTH_MODES).optional(),
+  /** The Anthropic API key file (one line, mode 0600) for `auth: api-key`. */
+  apiKeyPath: z.string().min(1).optional(),
   /**
    * The `claude setup-token` token file (one line, mode 0600). Default
    * `$CLAUDE_OAUTH_TOKEN_FILE`, then `~/.config/claude/oauth-token`.
