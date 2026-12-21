@@ -4,10 +4,20 @@ import { join } from 'node:path';
 import { expandTilde } from '../jail/os-jail';
 
 /**
- * Authentication for the jailed `claude -p`: a long-lived `claude setup-token` token handed
- * into the jail by name (`--pass-env CLAUDE_CODE_OAUTH_TOKEN`), never the host's own rotating
- * login (a jailed copy of it could log the host session out). `ANTHROPIC_API_KEY` never
- * reaches the CLI, so a run cannot silently bill the API.
+ * Authentication for the jailed `claude -p`. `assistants.claude-cli.auth` picks one of three
+ * modes (see {@link AuthMode}):
+ *
+ * - `subscription` (default, the original behaviour): a long-lived `claude setup-token` token
+ *   handed into the jail by name (`--pass-env CLAUDE_CODE_OAUTH_TOKEN`). The jailed CLI holds
+ *   the real token, so a prompt-injected step can read and exfiltrate it. Never the host's own
+ *   rotating login (a jailed copy of it could log the host session out). `ANTHROPIC_API_KEY`
+ *   never reaches the CLI, so a run cannot silently bill the API.
+ * - `api-key`: the key stays in a host file. The supervisor relays the API for the run
+ *   (`--credential anthropic-api-key:<file>`); the jail holds no real credential.
+ * - `subscription-relay` (opt-in, read the terms note in README first): as `api-key`, but the
+ *   relayed credential is the setup token (`--credential claude-setup-token:<file>`).
+ *
+ * The plugin never reads a relayed secret: it only names the file for the supervisor.
  */
 
 export const TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
@@ -17,6 +27,17 @@ export const TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
 const TOKEN_FILE_ENV = 'CLAUDE_OAUTH_TOKEN_FILE';
 const LEGACY_TOKEN_FILE_ENV = 'CLAUDE_CODE_OAUTH_TOKEN_FILE';
 const DEFAULT_TOKEN_FILE = '.config/claude/oauth-token';
+
+export const AUTH_MODES = ['subscription', 'api-key', 'subscription-relay'] as const;
+export type AuthMode = (typeof AUTH_MODES)[number];
+
+export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
+const API_KEY_FILE_ENV = 'ZANCO_ANTHROPIC_API_KEY_FILE';
+const DEFAULT_API_KEY_FILE = '.config/zanco/anthropic-api-key';
+
+export const API_KEY_HINT =
+  'Run `zanco setup` (or save the key on one line in ~/.config/zanco/anthropic-api-key, ' +
+  'chmod 600).';
 
 export const SETUP_HINT =
   'Run `claude setup-token` and save the token on one line in ~/.config/claude/oauth-token ' +
@@ -42,6 +63,10 @@ const STRIPPED_ENV = [
   'CLAUDE_CODE_MESSAGING_TOKEN',
 ];
 
+export type FileSource =
+  | { kind: 'file'; path: string }
+  | { kind: 'missing'; path: string; problem?: string };
+
 export type TokenSource =
   | { kind: 'env' }
   | { kind: 'file'; path: string }
@@ -58,16 +83,7 @@ export function locateClaudeSetupToken(
     : env[TOKEN_FILE_ENV] ||
       env[LEGACY_TOKEN_FILE_ENV] ||
       join(env.HOME || homedir(), DEFAULT_TOKEN_FILE);
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile()) return { kind: 'missing', path, problem: 'is not a regular file' };
-    if ((info.mode & 0o077) !== 0) {
-      return { kind: 'missing', path, problem: 'is readable by group/other (chmod 600)' };
-    }
-    return { kind: 'file', path };
-  } catch {
-    return { kind: 'missing', path };
-  }
+  return checkPrivateFile(path);
 }
 
 /** The setup token from CLAUDE_CODE_OAUTH_TOKEN or a private (0600) token file. */
@@ -85,15 +101,53 @@ export function readClaudeSetupToken(
   }
 }
 
+/** The API key file: configured path, `$ZANCO_ANTHROPIC_API_KEY_FILE`, else the zanco default. */
+export function locateApiKeyFile(
+  env: Readonly<Record<string, string | undefined>>,
+  configuredPath?: string
+): FileSource {
+  const path = configuredPath
+    ? expandTilde(configuredPath)
+    : env[API_KEY_FILE_ENV] || join(env.HOME || homedir(), DEFAULT_API_KEY_FILE);
+  return checkPrivateFile(path);
+}
+
+function checkPrivateFile(path: string): FileSource {
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile()) return { kind: 'missing', path, problem: 'is not a regular file' };
+    if ((info.mode & 0o077) !== 0) {
+      return { kind: 'missing', path, problem: 'is readable by group/other (chmod 600)' };
+    }
+    return { kind: 'file', path };
+  } catch {
+    return { kind: 'missing', path };
+  }
+}
+
+/** The API key, read only for `allowUnjailed` runs (a jailed run never reads it). */
+export function readApiKey(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The child environment. `secrets` is the one place a real credential may enter it: the setup
+ * token for `subscription`, or the API key for an unjailed `api-key` run. A relayed run passes
+ * none.
+ */
 export function buildEnv(
   turnEnv: Readonly<Record<string, string | undefined>>,
-  token: string
+  secrets: Readonly<Record<string, string>> = {}
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(turnEnv)) {
     if (value !== undefined && !STRIPPED_ENV.includes(name)) env[name] = value;
   }
-  return { ...env, ...JAIL_ENV, [TOKEN_ENV]: token };
+  return { ...env, ...JAIL_ENV, ...secrets };
 }
 
 export function isAuthFailure(text: string): boolean {

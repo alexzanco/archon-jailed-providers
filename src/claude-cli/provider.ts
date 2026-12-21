@@ -49,10 +49,14 @@ import {
   withTicks,
 } from '../jail/turn';
 import {
+  API_KEY_ENV,
+  API_KEY_HINT,
   buildEnv,
   isAuthFailure,
   JAIL_ENV,
+  locateApiKeyFile,
   locateClaudeSetupToken,
+  readApiKey,
   readClaudeSetupToken,
   SETUP_HINT,
   TOKEN_ENV,
@@ -84,7 +88,10 @@ interface ClaudeTurnPlan {
   binary: string;
   supervisor?: { spec: SupervisorSpec; path: string };
   fuse?: BudgetFuse;
-  token: string;
+  /** Real credentials that enter the CLI's environment: empty for a relayed run. */
+  secrets: Record<string, string>;
+  /** Host credential file the supervisor relays, so the jail holds no real credential. */
+  relay?: { kind: 'anthropic-api-key' | 'claude-setup-token'; path: string };
   model?: string;
   effort?: string;
   schema?: Record<string, unknown>;
@@ -183,11 +190,15 @@ export class ClaudeCliProvider implements IAgentProvider {
               policyPath: plan.supervisor.spec.policyPath,
               captureRoot: capture.directory,
               reuseCaptureRoot: capture.resumed,
-              // By name only: the token never appears on argv.
-              extraArgs: [TOKEN_ENV, ...Object.keys(JAIL_ENV)].flatMap(name => [
-                '--pass-env',
-                name,
-              ]),
+              // By name only: a secret never appears on argv. A relayed credential is named
+              // by file; the supervisor reads it and the jail gets only a per-run secret.
+              extraArgs: [
+                ...[...Object.keys(plan.secrets), ...Object.keys(JAIL_ENV)].flatMap(name => [
+                  '--pass-env',
+                  name,
+                ]),
+                ...(plan.relay ? ['--credential', `${plan.relay.kind}:${plan.relay.path}`] : []),
+              ],
               binary: plan.binary,
               args,
             })
@@ -201,7 +212,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       });
       // A resumed session appends to its transcript: follow from its current end.
       const offsets = capture ? transcriptOffsets(capture.directory) : undefined;
-      proc = startProcess({ ...command, cwd, env: buildEnv(env, plan.token) });
+      proc = startProcess({ ...command, cwd, env: buildEnv(env, plan.secrets) });
 
       const running = proc;
       const heartbeatMs = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
@@ -366,6 +377,19 @@ export class ClaudeCliProvider implements IAgentProvider {
     } catch (error) {
       return { state: 'check_failed', source: 'native', evidence: toTurnFailure(error).evidence };
     }
+    if (config.auth === 'api-key') {
+      const key = locateApiKeyFile(request.env, config.apiKeyPath);
+      if (key.kind === 'missing') {
+        return key.problem
+          ? {
+              state: 'unusable',
+              source: 'native',
+              evidence: `API key file ${key.path} ${key.problem}`,
+            }
+          : { state: 'not_connected', source: 'native' };
+      }
+      return { state: 'usable', source: 'native' };
+    }
     const source = locateClaudeSetupToken(request.env, config.oauthTokenPath);
     if (source.kind === 'missing') {
       if (source.problem) {
@@ -424,6 +448,19 @@ export class ClaudeCliProvider implements IAgentProvider {
         ? (supervisor ?? `${config.supervisorBin} not found`)
         : 'none configured; nodes name sandbox.supervisor_bin',
     });
+    if (config.auth === 'api-key') {
+      const key = locateApiKeyFile(env, config.apiKeyPath);
+      checks.push({
+        id: 'api-key',
+        label: 'API key (relayed; the jail never holds it)',
+        status: key.kind === 'missing' ? 'warn' : 'ok',
+        message:
+          key.kind === 'file'
+            ? key.path
+            : `${key.path} ${key.kind === 'missing' ? (key.problem ?? 'not found') : ''}`,
+        ...(key.kind === 'missing' ? { remedy: API_KEY_HINT } : {}),
+      });
+    }
     const token = locateClaudeSetupToken(env, config.oauthTokenPath);
     checks.push({
       id: 'token',
@@ -503,13 +540,7 @@ function planTurn(
     supervisor = { spec, path };
   }
   const binary = resolveClaudeBinary(config.claudeBinaryPath, env);
-  const token = readClaudeSetupToken(env, config.oauthTokenPath);
-  if (!token) {
-    const source = locateClaudeSetupToken(env, config.oauthTokenPath);
-    const problem =
-      source.kind === 'missing' && source.problem ? ` (${source.path} ${source.problem})` : '';
-    throw new TurnFailure('auth', `claude-cli has no setup token${problem}. ${SETUP_HINT}`);
-  }
+  const credential = planCredential(config, env, supervisor !== undefined);
   const model = options.model ?? config.model;
   const effort = clampEffort(options.nodeConfig?.effort ?? config.effort, CLAUDE_CLI_EFFORTS);
   const schema =
@@ -518,11 +549,52 @@ function planTurn(
     binary,
     ...(supervisor ? { supervisor } : {}),
     ...(budget ? { fuse: new BudgetFuse(budget, onBudget) } : {}),
-    token,
+    ...credential,
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(schema ? { schema } : {}),
   };
+}
+
+/** Where the real credential goes for the configured `auth` mode. */
+function planCredential(
+  config: ClaudeCliConfig,
+  env: Record<string, string>,
+  jailed: boolean
+): Pick<ClaudeTurnPlan, 'secrets' | 'relay'> {
+  const mode = config.auth ?? 'subscription';
+  if (mode === 'api-key') {
+    const source = locateApiKeyFile(env, config.apiKeyPath);
+    if (source.kind !== 'file') {
+      const problem =
+        source.kind === 'missing' && source.problem ? ` (${source.path} ${source.problem})` : '';
+      throw new TurnFailure('auth', `claude-cli has no API key file${problem}. ${API_KEY_HINT}`);
+    }
+    if (jailed) return { secrets: {}, relay: { kind: 'anthropic-api-key', path: source.path } };
+    // allowUnjailed: nothing to relay through; the key reaches the CLI directly (unprotected).
+    const key = readApiKey(source.path);
+    if (!key) throw new TurnFailure('auth', `claude-cli API key file ${source.path} is empty`);
+    return { secrets: { [API_KEY_ENV]: key } };
+  }
+  const token = readClaudeSetupToken(env, config.oauthTokenPath);
+  if (!token) {
+    const source = locateClaudeSetupToken(env, config.oauthTokenPath);
+    const problem =
+      source.kind === 'missing' && source.problem ? ` (${source.path} ${source.problem})` : '';
+    throw new TurnFailure('auth', `claude-cli has no setup token${problem}. ${SETUP_HINT}`);
+  }
+  if (mode === 'subscription-relay' && jailed) {
+    const source = locateClaudeSetupToken(env, config.oauthTokenPath);
+    if (source.kind !== 'file') {
+      throw new TurnFailure(
+        'auth',
+        'auth: subscription-relay needs the setup token in a file (the supervisor reads it); ' +
+          `${TOKEN_ENV} in the environment cannot be relayed. ${SETUP_HINT}`
+      );
+    }
+    return { secrets: {}, relay: { kind: 'claude-setup-token', path: source.path } };
+  }
+  return { secrets: { [TOKEN_ENV]: token } };
 }
 
 export function buildClaudeArgs(input: {
