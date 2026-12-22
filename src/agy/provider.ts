@@ -619,7 +619,7 @@ function classifyExit(
       );
     }
     if (plan.supervisor) {
-      // zanco-sandbox reports every run it started; failing without a report means the jail
+      // zai-core-sandbox reports every run it started; failing without a report means the jail
       // itself could not start (bad policy, broker, arguments).
       throw misconfigured(`supervisor exited ${String(exit.code)} without a report. ${detail}`);
     }

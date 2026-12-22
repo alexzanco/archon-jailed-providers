@@ -32,11 +32,14 @@ export const AUTH_MODES = ['subscription', 'api-key', 'subscription-relay'] as c
 export type AuthMode = (typeof AUTH_MODES)[number];
 
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
-const API_KEY_FILE_ENV = 'ZANCO_ANTHROPIC_API_KEY_FILE';
-const DEFAULT_API_KEY_FILE = '.config/zanco/anthropic-api-key';
+const API_KEY_FILE_ENV = 'ZAI_CORE_ANTHROPIC_API_KEY_FILE';
+// zai-core was called zanco before 0.8.0; the old variable and directory still work.
+const LEGACY_API_KEY_FILE_ENV = 'ZANCO_ANTHROPIC_API_KEY_FILE';
+const DEFAULT_API_KEY_FILE = '.config/zai-core/anthropic-api-key';
+const LEGACY_API_KEY_FILE = '.config/zanco/anthropic-api-key';
 
 export const API_KEY_HINT =
-  'Run `zanco setup` (or save the key on one line in ~/.config/zanco/anthropic-api-key, ' +
+  'Run `zai-core setup` (or save the key on one line in ~/.config/zai-core/anthropic-api-key, ' +
   'chmod 600).';
 
 export const SETUP_HINT =
@@ -101,15 +104,25 @@ export function readClaudeSetupToken(
   }
 }
 
-/** The API key file: configured path, `$ZANCO_ANTHROPIC_API_KEY_FILE`, else the zanco default. */
+/**
+ * The API key file: configured path, `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` (or the legacy
+ * `$ZANCO_ANTHROPIC_API_KEY_FILE`), else the zai-core default, else the legacy zanco default
+ * when only that one exists.
+ */
 export function locateApiKeyFile(
   env: Readonly<Record<string, string | undefined>>,
   configuredPath?: string
 ): FileSource {
-  const path = configuredPath
-    ? expandTilde(configuredPath)
-    : env[API_KEY_FILE_ENV] || join(env.HOME || homedir(), DEFAULT_API_KEY_FILE);
-  return checkPrivateFile(path);
+  if (configuredPath) return checkPrivateFile(expandTilde(configuredPath));
+  const fromEnv = env[API_KEY_FILE_ENV] || env[LEGACY_API_KEY_FILE_ENV];
+  if (fromEnv) return checkPrivateFile(fromEnv);
+  const home = env.HOME || homedir();
+  const current = checkPrivateFile(join(home, DEFAULT_API_KEY_FILE));
+  if (current.kind === 'missing' && current.problem === undefined) {
+    const legacy = checkPrivateFile(join(home, LEGACY_API_KEY_FILE));
+    if (legacy.kind === 'file') return legacy;
+  }
+  return current;
 }
 
 function checkPrivateFile(path: string): FileSource {

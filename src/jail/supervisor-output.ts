@@ -1,6 +1,6 @@
 /**
  * The supervisor may report on its last stdout line with one JSON object
- * `{ "status", "returncode", "stdout", "stderr" }` (zanco-sandbox always does). `status` is
+ * `{ "status", "returncode", "stdout", "stderr" }` (zai-core-sandbox always does). `status` is
  * `ok` or a failure such as `AUTHOR_EXIT_NONZERO`, `BUDGET_ABORT`, `BROKER_FAILED`,
  * `SANDBOX_FAIL_CLOSED` or `AUTHOR_TURN_EXIT_STALLED`. A supervisor that passes the CLI's
  * output through unchanged prints no envelope.

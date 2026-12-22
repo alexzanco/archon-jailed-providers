@@ -82,10 +82,10 @@ describe('resolveSandbox', () => {
     const budget = { enforcement: 'report', max_tool_calls: 3 };
     expect(
       resolveSandbox({ os: 'bwrap', policy_path: '/p', enabled: true, budget }, env, {
-        supervisorBin: 'zanco-sandbox',
+        supervisorBin: 'zai-core-sandbox',
       })
     ).toEqual({
-      supervisor: { policyPath: '/p', supervisorBin: 'zanco-sandbox', failClosed: true },
+      supervisor: { policyPath: '/p', supervisorBin: 'zai-core-sandbox', failClosed: true },
       cliSandbox: true,
       budget,
     });
