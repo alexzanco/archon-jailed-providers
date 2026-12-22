@@ -39,7 +39,7 @@ The plugin does not build the jail. It calls a supervisor executable:
 ```
 
 The supervisor may print a JSON envelope `{status, returncode, stdout, stderr}` on its last
-stdout line. The reference supervisor is `zanco-sandbox` from the Python package `zanco`.
+stdout line. The reference supervisor is `zai-core-sandbox` from the Python package `zai-core`.
 
 Credential relay (`claude-cli`, `auth: api-key` or `subscription-relay`): your real credential
 stays in a file on the host. The plugin only names that file to the supervisor
@@ -54,7 +54,7 @@ The jail gets a random per-run secret that works nowhere else.
   `sudo apt install bubblewrap passt nftables`.
 - [Archon](https://github.com/coleam00/Archon) 0.20.0 or later. These plugins speak provider
   plugin protocol 8, which Archon 0.20.0 introduced; the host refuses any other protocol.
-- A supervisor executable. `zanco-sandbox` from `zanco` 0.7.0 or later supports the credential
+- A supervisor executable. `zai-core-sandbox` from `zai-core` 0.8.0 or later (or `zanco-sandbox` from `zanco` 0.7.x) supports the credential
   relay.
 - The CLI you want to drive (`claude` or `agy`) on the host.
 - To build or develop: [Bun](https://bun.sh).
@@ -70,7 +70,7 @@ Install only the one you use. To pin a release, append a tag, for example `@v0.3
 
 ## Configure
 
-`zanco setup` checks the host, stores your credential (mode 0600) and writes the
+`zai-core setup` checks the host, stores your credential (mode 0600) and writes the
 `assistants.claude-cli` block below into `~/.archon/config.yaml` after showing you the diff.
 To write it by hand:
 
@@ -78,8 +78,8 @@ To write it by hand:
 assistants:
   claude-cli:
     auth: api-key                                # subscription | api-key | subscription-relay
-    apiKeyPath: ~/.config/zanco/anthropic-api-key
-    supervisorBin: /path/to/zanco-sandbox
+    apiKeyPath: ~/.config/zai-core/anthropic-api-key
+    supervisorBin: /path/to/zai-core-sandbox
 ```
 
 `assistants.claude-cli`:
@@ -107,7 +107,7 @@ Unknown keys are refused.
 | `auth` | Where the real credential lives | Protection |
 |---|---|---|
 | `subscription` (default) | A `claude setup-token` token is passed into the jail by name. | None: a step running in the jail can read it. |
-| `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zanco/anthropic-api-key`, mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
+| `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zai-core/anthropic-api-key`, or the older `~/.config/zanco/anthropic-api-key` if only that exists; mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
 | `subscription-relay` (opt-in) | Same relay, for the setup token file (`oauthTokenPath`). | As `api-key`. Read the note below first. |
 
 The host's `ANTHROPIC_API_KEY` variable never reaches the CLI. Runs with `allowUnjailed` have

@@ -34,7 +34,7 @@ describe('claude-cli descriptor', () => {
     const config = {
       model: 'claude-opus-5-5',
       effort: 'high' as const,
-      supervisorBin: 'zanco-sandbox',
+      supervisorBin: 'zai-core-sandbox',
       oauthTokenPath: '~/.config/claude/oauth-token',
     };
     expect(host.safeParse(config).success).toBe(true);

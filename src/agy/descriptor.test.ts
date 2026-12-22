@@ -33,7 +33,7 @@ describe('agy descriptor', () => {
       model: 'gemini-3.6-flash-medium',
       printTimeout: '5m0s',
       dangerouslySkipPermissions: true,
-      supervisorBin: 'zanco-sandbox',
+      supervisorBin: 'zai-core-sandbox',
       oauthTokenPath: '~/.gemini/antigravity-cli/antigravity-oauth-token',
     };
     expect(host.safeParse(config).success).toBe(true);

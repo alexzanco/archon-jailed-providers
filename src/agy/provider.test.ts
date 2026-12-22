@@ -512,7 +512,7 @@ describe('AgyProvider: OS jail', () => {
       await collect(
         new AgyProvider().sendQuery('x', tmpRoot, undefined, {
           assistantConfig: { agyBinaryPath: fakeAgy },
-          nodeConfig: jailed('zanco-sandbox', '${NO_SUCH_RUNTIME_VAR}/policy.json'),
+          nodeConfig: jailed('zai-core-sandbox', '${NO_SUCH_RUNTIME_VAR}/policy.json'),
         })
       ),
       'misconfigured'
@@ -698,7 +698,7 @@ describe('AgyProvider: OS jail', () => {
     const fakeAgy = exe('agy-launch', '#!/bin/sh\nprintf ok\n');
     const broken = exe(
       'broken-supervisor',
-      '#!/bin/sh\necho "zanco.sandbox.jail.PolicyError: policy packet missing" >&2\nexit 1\n'
+      '#!/bin/sh\necho "zai_core.sandbox.jail.PolicyError: policy packet missing" >&2\nexit 1\n'
     );
     const failure = expectFailure(
       await collect(

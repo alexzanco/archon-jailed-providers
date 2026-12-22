@@ -30,7 +30,7 @@ import { pluginLog } from './log';
  *
  * The plugin does not build the jail itself. It runs the provider CLI through a
  * supervisor executable (`supervisor_bin`) that any jail implementation can provide;
- * today `zanco-sandbox` implements it. The plugin invokes:
+ * today `zai-core-sandbox` implements it. The plugin invokes:
  *
  *   <supervisor> run --policy <policy_path> --capture-root <dir>
  *                    [--reuse-capture-root] <provider extras> -- <binary> <args...>
@@ -42,7 +42,7 @@ import { pluginLog } from './log';
  *   CLI's `HOME`, and makes `<dir>` writable inside the jail at the same path, so files the
  *   CLI writes (log files, transcripts, its own session state) are readable by the plugin
  *   while the CLI runs and after it exits. The directory must sit under a runtime parent
- *   the supervisor allows (`zanco-sandbox` accepts only /tmp and `$XDG_RUNTIME_DIR`), which
+ *   the supervisor allows (`zai-core-sandbox` accepts only /tmp and `$XDG_RUNTIME_DIR`), which
  *   is why the default sessions root lives there.
  * - `--reuse-capture-root`: resume a session. The directory is not empty; the supervisor
  *   must reuse the existing `author-home/` instead of refusing.
