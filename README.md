@@ -300,8 +300,13 @@ next to `supervisor.json`, the supervisor's report of the turn without the CLI's
 
 The plugins use the supervisor's exit code only as zero or non-zero. The envelope's `status`
 says why a turn failed. So the exit codes of `zai-core` 0.x and those of 1.0 (0, 2 and 120 to
-125) both work. A turn whose supervisor exits non-zero without a readable envelope fails; with
-no result from the CLI it fails `misconfigured`.
+125) both work.
+
+A jailed turn without a readable envelope fails when the supervisor exits non-zero or is
+killed by a signal, even when the CLI printed a successful result: nothing then confirms that
+the jail held. It fails `unknown` when there is a result, so Archon does not retry it, and
+`misconfigured` when there is none. An error that the CLI reported itself (such as a missing
+login) keeps its own class. With exit code 0, the CLI's output is used as it is.
 
 ### Long prompts
 

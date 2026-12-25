@@ -16,6 +16,10 @@ Releases before 0.4.0 are described on the
 
 ### Fixed
 
+- A jailed turn whose supervisor exits non-zero or is killed, without a readable report, now
+  fails in both plugins. `claude-cli` accepted a successful result in that case. It fails
+  `unknown` with a result and `misconfigured` without one; a signal without a result was
+  `transient`, so Archon no longer retries it.
 - The README workflow example works as written. It used variables that Archon does not set.
 
 ## 0.5.0

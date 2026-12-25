@@ -32,7 +32,12 @@ import {
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
-import { parseSupervisorEnvelope, SUPERVISOR_SETUP_FAILURES } from '../jail/supervisor-output';
+import {
+  isCutOffEnvelope,
+  parseSupervisorEnvelope,
+  SUPERVISOR_SETUP_FAILURES,
+  unreportedFailure,
+} from '../jail/supervisor-output';
 import {
   copyTranscripts,
   recordSupervisorReport,
@@ -619,8 +624,9 @@ function tokenSeedArgs(
  * Decide what a finished run means. Returns the reply text, or throws the classified
  * failure: auth, AGY's structured backend error, the content filter's refusal, a denied
  * file write (misconfigured), a jail setup failure (misconfigured), a supervisor status
- * other than `ok` (unknown, so never retried), a crash (transient), or a model the run did
- * not honour (misconfigured).
+ * other than `ok` (unknown, so never retried), a jailed run that did not exit zero and gave
+ * no report (see `unreportedFailure`), a crash (transient), or a model the run did not
+ * honour (misconfigured).
  *
  * The reply of a successful run is never searched for failure phrases: a reply that only
  * explains "quota exceeded" is a good reply. stderr is always searched (AGY has reported a
@@ -660,6 +666,10 @@ function classifyExit(
   }
   if (failed) {
     const detail = `stderr: ${previewText(stderr) || '(empty)'}; stdout: ${previewText(stdout) || '(empty)'}`;
+    if (plan.supervisor && !envelope) {
+      const replied = stdout.trim() !== '' && !isCutOffEnvelope(stdout);
+      throw unreportedFailure(exit, replied, detail);
+    }
     if (exit.signal)
       throw new TurnFailure(
         'transient',
@@ -678,11 +688,6 @@ function classifyExit(
         'unknown',
         `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
       );
-    }
-    if (plan.supervisor) {
-      // zai-core-sandbox reports every run it started; failing without a report means the jail
-      // itself could not start (bad policy, broker, arguments).
-      throw misconfigured(`supervisor exited ${String(exit.code)} without a report. ${detail}`);
     }
     throw new TurnFailure(
       'transient',
