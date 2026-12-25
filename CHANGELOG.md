@@ -59,6 +59,12 @@ Releases before 0.4.0 are described on the
 - `$ARTIFACTS_DIR/provider-sessions/<session>/supervisor.json` records the supervisor's
   report of a jailed turn (status, return code, stderr; never stdout).
 
+### Development
+
+- CI runs one stub turn per plugin through the released `zai-core` supervisor in a real
+  jail, and one workflow through a pinned Archon (v0.20.2). Bun is pinned (1.4.5), biome
+  is 2.6.11, and the repository has a CODEOWNERS file.
+
 ## 0.4.0
 
 ### Upgrading

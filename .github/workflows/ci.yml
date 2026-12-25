@@ -26,3 +26,48 @@ jobs:
         run: bun run lint
       - name: Test
         run: bun run test
+
+  # One stub turn per plugin through the released zai-core supervisor and a real jail.
+  supervisor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Install the jail's tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap passt nftables
+          # Ubuntu 24.04 lets only profiled programs create user namespaces.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install zai-core from PyPI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zai"
+          "$RUNNER_TEMP/zai/bin/pip" install 'zai-core-python>=0.10.2,<0.12'
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Test against the real supervisor
+        run: ZAI_CORE_PYTHON="$RUNNER_TEMP/zai/bin/python" bun test ./test/real-supervisor.test.ts
+
+  # One workflow run by a pinned Archon (v0.20.2) with both plugins installed.
+  archon:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: coleam00/Archon
+          ref: ab9e3062a45bc5dc77533fbad55538b1cc0ed251 # v0.20.2
+          path: archon-host
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Install Archon
+        working-directory: archon-host
+        run: bun install --frozen-lockfile
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Test under Archon
+        run: ARCHON_CHECKOUT="$GITHUB_WORKSPACE/archon-host" bun test ./test/archon.test.ts

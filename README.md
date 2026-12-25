@@ -40,7 +40,10 @@ The plugin does not build the jail. It calls a supervisor executable:
 ```
 
 The supervisor may print a JSON envelope `{status, returncode, stdout, stderr}` on its last
-stdout line. The reference supervisor is `zai-core-sandbox` from the Python package `zai-core`.
+stdout line. The reference implementation is `run_supervised` in the Python package
+`zai-core`. It needs a broker from you: write a short entry point of your own, as zai-core's
+`examples/hello-note/supervisor.py` does, and name it as the supervisor. The bare
+`zai-core-sandbox` command refuses every run.
 
 Credential relay (`claude-cli`, `auth: api-key` or `subscription-relay`): your real credential
 stays in a file on the host. The plugin only names that file to the supervisor
@@ -58,7 +61,8 @@ The jail gets a random per-run secret that works nowhere else.
 - A supervisor executable. `zai-core-sandbox` from `zai-core` 0.8.0 or later (or `zanco-sandbox` from `zanco` 0.7.x) supports the credential
   relay.
 - The CLI you want to drive (`claude` or `agy`) on the host.
-- To build or develop: [Bun](https://bun.sh).
+- To build or develop: [Bun](https://bun.sh) 1.4.5 and `python3` (the stand-in supervisor of
+  the tests is a Python script).
 
 ## Install
 
@@ -229,7 +233,13 @@ bun scripts/install-local.ts --archon-home /tmp/some-archon-home   # test instal
 The conformance suite compiles both plugins and drives them over stdio with stub CLIs and stub
 supervisors. No test needs bubblewrap or calls a model. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-`bun run build` needs Bun 1.4.5: the third-party notices name that release's sources.
+`bun run build` needs Bun 1.4.5: the third-party notices name that release's sources, and
+only that version reproduces the released executables, so build with it to verify
+`checksums.txt`.
+
+Two more tests run in CI and are skipped otherwise: `test/real-supervisor.test.ts` (the
+released `zai-core` in a real jail, needs `ZAI_CORE_PYTHON`) and `test/archon.test.ts` (a
+pinned Archon, needs `ARCHON_CHECKOUT`). Their files say how to run them.
 
 ## License
 

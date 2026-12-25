@@ -210,10 +210,7 @@ function toJson(value: unknown): ToolInput {
 }
 
 export type Ticked<T> =
-  | { kind: 'item'; item: T }
-  | { kind: 'tick' }
-  | { kind: 'stop' }
-  | { kind: 'done' };
+  { kind: 'item'; item: T } | { kind: 'tick' } | { kind: 'stop' } | { kind: 'done' };
 
 /**
  * Iterate `source` while also waking every `tickMs` (for heartbeats and fuse warnings) and

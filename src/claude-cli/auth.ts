@@ -76,8 +76,7 @@ const STRIPPED_ENV = [
 ];
 
 export type FileSource =
-  | { kind: 'file'; path: string }
-  | { kind: 'missing'; path: string; problem?: string };
+  { kind: 'file'; path: string } | { kind: 'missing'; path: string; problem?: string };
 
 export type TokenSource =
   | { kind: 'env' }
