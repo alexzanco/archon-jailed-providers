@@ -5,6 +5,14 @@ Releases before 0.4.0 are described on the
 
 ## Unreleased
 
+### Upgrading (breaking)
+
+- `claude-cli`: the names from before `zai-core` 0.8.0 are gone.
+  `$ZANCO_ANTHROPIC_API_KEY_FILE` and `~/.config/zanco/anthropic-api-key` are no longer read.
+  Move the key file to `~/.config/zai-core/`, or set `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` or
+  `assistants.claude-cli.apiKeyPath`.
+- The supervisor must be `zai-core` 0.8.0 or later. `zanco` 0.7.x is no longer supported.
+
 ### Added
 
 - Releases are built by a workflow from a version tag, with GitHub artifact attestations for
@@ -16,10 +24,12 @@ Releases before 0.4.0 are described on the
 
 ### Fixed
 
-- A jailed turn whose supervisor exits non-zero or is killed, without a readable report, now
-  fails in both plugins. `claude-cli` accepted a successful result in that case. It fails
-  `unknown` with a result and `misconfigured` without one; a signal without a result was
-  `transient`, so Archon no longer retries it.
+- A jailed turn whose supervisor exits non-zero or is killed now fails in both plugins, even
+  with a successful result, which `claude-cli` accepted. With a result it is `unknown`.
+  Without one, a kill is `transient` and an exit is `unknown` after an `ok` report,
+  `misconfigured` without a report.
+- `agy`: a `BUDGET_ABORT`, `SANDBOX_FAIL_CLOSED` or `BROKER_FAILED` report keeps its class
+  when the supervisor was killed, as in `claude-cli`. It was `transient`.
 - The README workflow example works as written. It used variables that Archon does not set.
 
 ## 0.5.0

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,10 +24,20 @@ describe('locateApiKeyFile', () => {
     expect(locateApiKeyFile({ HOME: root })).toEqual({ kind: 'file', path });
   });
 
-  test('falls back to the legacy zanco directory when only it exists', () => {
+  test('does not use a key in the old zanco directory, and says to move it', () => {
     const root = home();
-    const path = keyFile(root, '.config/zanco');
-    expect(locateApiKeyFile({ HOME: root })).toEqual({ kind: 'file', path });
+    const old = keyFile(root, '.config/zanco');
+    // Unreadable to us: it must be reported without being opened.
+    chmodSync(old, 0o000);
+    const source = locateApiKeyFile({ HOME: root });
+    expect(source).toMatchObject({
+      kind: 'missing',
+      path: join(root, '.config/zai-core/anthropic-api-key'),
+    });
+    expect(source.kind === 'missing' && source.problem).toContain(
+      'move ~/.config/zanco/anthropic-api-key to ~/.config/zai-core/'
+    );
+    expect(statSync(old).mode & 0o777).toBe(0);
   });
 
   test('prefers the zai-core directory when both exist', () => {
@@ -54,10 +64,13 @@ describe('locateApiKeyFile', () => {
     expect(locateApiKeyFile({ HOME: root }).path).toBe(path);
   });
 
-  test('reads the new and the legacy environment variable', () => {
+  test('reads $ZAI_CORE_ANTHROPIC_API_KEY_FILE, not the old zanco variable', () => {
     const root = home();
     const path = keyFile(root, 'elsewhere');
     expect(locateApiKeyFile({ HOME: root, ZAI_CORE_ANTHROPIC_API_KEY_FILE: path }).path).toBe(path);
-    expect(locateApiKeyFile({ HOME: root, ZANCO_ANTHROPIC_API_KEY_FILE: path }).path).toBe(path);
+    expect(locateApiKeyFile({ HOME: root, ZANCO_ANTHROPIC_API_KEY_FILE: path })).toEqual({
+      kind: 'missing',
+      path: join(root, '.config/zai-core/anthropic-api-key'),
+    });
   });
 });

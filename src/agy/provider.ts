@@ -33,6 +33,7 @@ import {
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
 import {
+  failedAfterOk,
   isCutOffEnvelope,
   parseSupervisorEnvelope,
   SUPERVISOR_SETUP_FAILURES,
@@ -624,9 +625,9 @@ function tokenSeedArgs(
  * Decide what a finished run means. Returns the reply text, or throws the classified
  * failure: auth, AGY's structured backend error, the content filter's refusal, a denied
  * file write (misconfigured), a jail setup failure (misconfigured), a supervisor status
- * other than `ok` (unknown, so never retried), a jailed run that did not exit zero and gave
- * no report (see `unreportedFailure`), a crash (transient), or a model the run did not
- * honour (misconfigured).
+ * other than `ok` (unknown, so never retried), a jailed run whose supervisor did not exit
+ * zero (see `unreportedFailure` and `failedAfterOk`), a crash (transient), or a model the
+ * run did not honour (misconfigured).
  *
  * The reply of a successful run is never searched for failure phrases: a reply that only
  * explains "quota exceeded" is a good reply. stderr is always searched (AGY has reported a
@@ -670,11 +671,6 @@ function classifyExit(
       const replied = stdout.trim() !== '' && !isCutOffEnvelope(stdout);
       throw unreportedFailure(exit, replied, detail);
     }
-    if (exit.signal)
-      throw new TurnFailure(
-        'transient',
-        `AGY run was terminated by signal ${exit.signal}. ${detail}`
-      );
     if (envelope) {
       if (SUPERVISOR_SETUP_FAILURES.has(envelope.status)) {
         throw misconfigured(`supervisor reported ${envelope.status}. ${detail}`);
@@ -682,11 +678,21 @@ function classifyExit(
       if (envelope.status === 'BUDGET_ABORT') {
         throw new TurnFailure('budget_exceeded', `supervisor reported BUDGET_ABORT. ${detail}`);
       }
-      // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
-      // the same turn again.
+      const ok = envelope.status === 'ok';
+      if (ok && (!exit.signal || stdout.trim() !== '')) throw failedAfterOk(exit, detail);
+      if (!exit.signal) {
+        // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+        // the same turn again.
+        throw new TurnFailure(
+          'unknown',
+          `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
+        );
+      }
+    }
+    if (exit.signal) {
       throw new TurnFailure(
-        'unknown',
-        `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
+        'transient',
+        `AGY run was terminated by signal ${exit.signal}. ${detail}`
       );
     }
     throw new TurnFailure(

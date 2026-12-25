@@ -1,7 +1,7 @@
 /**
- * A jailed turn whose supervisor gives no readable report and does not exit zero has failed,
- * whatever the CLI printed: the supervisor may have been killed or have failed after the turn,
- * so nothing confirms that the jail held. Both plugins end it the same way.
+ * A jailed turn whose supervisor does not exit zero has failed, whatever the CLI printed and
+ * whatever the supervisor reported: it may have been killed or have failed after the turn, so
+ * nothing confirms that the jail held. Both plugins end it the same way.
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,8 +105,10 @@ for (const [name, { success, cliError, authError, turn }] of Object.entries(PROV
         const failure = expectFailure(await jailed(success, end), 'unknown');
         expect(failure.evidence).toContain('without a report');
       });
-      test(`without a result and ${end} is misconfigured`, async () => {
-        const failure = expectFailure(await jailed('', end), 'misconfigured');
+      // A signal is out of memory or a restart: worth a retry. An exit is the operator's setup.
+      const kind = end === 'a signal' ? 'transient' : 'misconfigured';
+      test(`without a result and ${end} is ${kind}`, async () => {
+        const failure = expectFailure(await jailed('', end), kind);
         expect(failure.evidence).toContain('without a report');
       });
     }
@@ -121,6 +123,50 @@ for (const [name, { success, cliError, authError, turn }] of Object.entries(PROV
       expectFailure(await jailed(cliError, 'exit 1'), name === 'agy' ? 'transient' : 'overloaded');
       expectFailure(await jailed(authError, 'exit 1'), 'auth');
     });
+  });
+
+  describe(`${name}: a jailed turn with a supervisor report`, () => {
+    const jailed = (status: string, stdout: string, end: End) =>
+      turn({
+        stdout: JSON.stringify({ status, returncode: 0, stdout, stderr: '' }),
+        end,
+        jailed: true,
+      });
+
+    for (const [end, without] of [
+      ['exit 1', 'unknown'],
+      ['a signal', 'transient'],
+    ] as const) {
+      test(`of ok, with a result and ${end}, fails unknown`, async () => {
+        expectFailure(await jailed('ok', success, end), 'unknown');
+      });
+      test(`of ok, without a result and ${end}, is ${without}`, async () => {
+        expectFailure(await jailed('ok', '', end), without);
+      });
+    }
+
+    test('of ok, with a result and exit 0, succeeds', async () => {
+      expect(resultOf(await jailed('ok', success, 'exit 0')).isError).toBeUndefined();
+    });
+
+    for (const [status, failure] of [
+      ['BUDGET_ABORT', 'budget_exceeded'],
+      ['SANDBOX_FAIL_CLOSED', 'misconfigured'],
+      ['BROKER_FAILED', 'misconfigured'],
+      ['AUTHOR_EXIT_NONZERO', 'unknown'],
+    ] as const) {
+      // A named setup or budget status says more than the way the supervisor ended.
+      const killed = failure === 'unknown' ? 'transient' : failure;
+      for (const stdout of [success, '']) {
+        const named = `of ${status}, ${stdout ? 'with' : 'without'} a result`;
+        test(`${named} and exit 1, is ${failure}`, async () => {
+          expectFailure(await jailed(status, stdout, 'exit 1'), failure);
+        });
+        test(`${named} and a signal, is ${killed}`, async () => {
+          expectFailure(await jailed(status, stdout, 'a signal'), killed);
+        });
+      }
+    }
   });
 
   describe(`${name}: an unjailed turn is judged as before`, () => {

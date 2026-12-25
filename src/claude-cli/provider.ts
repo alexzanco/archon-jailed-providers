@@ -40,6 +40,7 @@ import { resolveSandbox } from '../jail/sandbox';
 import {
   parseSupervisorEnvelope,
   SUPERVISOR_SETUP_FAILURES,
+  failedAfterOk,
   type SupervisorEnvelope,
   unreportedFailure,
 } from '../jail/supervisor-output';
@@ -734,8 +735,8 @@ export function resolveClaudeBinary(
  * Decide what a finished run means. Returns the `result` event, or throws the classified
  * failure: auth, the CLI's reported error, a jail setup failure (misconfigured), the
  * supervisor's budget abort, a supervisor status other than `ok` (unknown, so never
- * retried), a jailed run that did not exit zero and gave no report (see
- * `unreportedFailure`), or a crash (transient).
+ * retried), a jailed run whose supervisor did not exit zero (see `unreportedFailure` and
+ * `failedAfterOk`), or a crash (transient).
  */
 function classifyExit(
   plan: ClaudeTurnPlan,
@@ -757,6 +758,8 @@ function classifyExit(
   }
   const unreported = plan.supervisor && !envelope && (exit.signal !== null || exit.code !== 0);
   if (result && unreported) throw unreportedFailure(exit, true, detail);
+  const exitedAfterOk = envelope?.status === 'ok' && (exit.signal !== null || exit.code !== 0);
+  if (result && exitedAfterOk) throw failedAfterOk(exit, detail);
   if (result && (!envelope || envelope.status === 'ok')) return result;
   if (isAuthFailure(`${stdout}\n${stderr}`)) {
     throw new TurnFailure('auth', `claude CLI is not authenticated. ${detail}. ${SETUP_HINT}`);
@@ -776,6 +779,7 @@ function classifyExit(
       `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}). ${detail}`
     );
   }
+  if (exitedAfterOk) throw failedAfterOk(exit, detail);
   if (envelope) {
     throw new TurnFailure(
       'transient',

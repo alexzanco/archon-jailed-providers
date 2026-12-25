@@ -59,7 +59,7 @@ The jail gets a random per-run secret that works nowhere else.
 - [Archon](https://github.com/coleam00/Archon) 0.20.0 or later. These plugins speak provider
   plugin protocol 8, which Archon 0.20.0 introduced; the host refuses any other protocol.
 - A supervisor executable: your own entry point around `run_supervised` (see above). `zai-core`
-  0.8.0 or later (or `zanco` 0.7.x) supports the credential relay.
+  0.8.0 or later is required.
 - The CLI you want to drive (`claude` or `agy`) on the host.
 - To build or develop: [Bun](https://bun.sh) 1.4.5 and `python3` (the stand-in supervisor of
   the tests is a Python script).
@@ -166,7 +166,7 @@ directory the file really is in. List only directories that a jailed step cannot
 | `auth` | Where the real credential lives | Protection |
 |---|---|---|
 | `subscription` | A `claude setup-token` token is passed into the jail by name. | None: a step running in the jail can read it. |
-| `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zai-core/anthropic-api-key`, or the older `~/.config/zanco/anthropic-api-key` if only that exists; mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
+| `api-key` (recommended) | A key file (`apiKeyPath`, default `$ZAI_CORE_ANTHROPIC_API_KEY_FILE`, then `~/.config/zai-core/anthropic-api-key`; mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
 | `subscription-relay` (opt-in) | Same relay, for the setup token file (`oauthTokenPath`). | As `api-key`. Read the note below first. |
 
 There is no default: a turn without `auth` fails `misconfigured`.
@@ -302,11 +302,20 @@ The plugins use the supervisor's exit code only as zero or non-zero. The envelop
 says why a turn failed. So the exit codes of `zai-core` 0.x and those of 1.0 (0, 2 and 120 to
 125) both work.
 
-A jailed turn without a readable envelope fails when the supervisor exits non-zero or is
-killed by a signal, even when the CLI printed a successful result: nothing then confirms that
-the jail held. It fails `unknown` when there is a result, so Archon does not retry it, and
-`misconfigured` when there is none. An error that the CLI reported itself (such as a missing
-login) keeps its own class. With exit code 0, the CLI's output is used as it is.
+A jailed turn fails when the supervisor exits non-zero or is killed by a signal, whatever its
+envelope says and even when the CLI printed a successful result: nothing then confirms that
+the jail held. Both plugins classify it the same way:
+
+| The supervisor | With a result | Without a result |
+|---|---|---|
+| exits non-zero after reporting `ok` | `unknown` | `unknown` |
+| exits non-zero without a readable envelope | `unknown` | `misconfigured` |
+| is killed, after reporting `ok` or without a readable envelope | `unknown` | `transient` |
+
+`unknown` is not retried by Archon, so a finished turn is not paid for twice. An error that the
+CLI reported itself (such as a missing login) keeps its own class. So do the envelope statuses
+`BUDGET_ABORT`, `SANDBOX_FAIL_CLOSED` and `BROKER_FAILED`. With exit code 0 and no envelope,
+the CLI's output is used as it is.
 
 ### Long prompts
 
