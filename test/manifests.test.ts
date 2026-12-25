@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
@@ -54,5 +54,21 @@ describe('plugin manifests', () => {
   test('package version and plugin version agree', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
     expect(pkg.version).toBe(PLUGIN_VERSION);
+  });
+});
+
+describe('repository files', () => {
+  test('every action is pinned to a commit SHA', () => {
+    const dir = join(ROOT, '.github', 'workflows');
+    const uses = readdirSync(dir).flatMap(
+      file => readFileSync(join(dir, file), 'utf8').match(/uses:.*/g) ?? []
+    );
+    expect(uses.length).toBeGreaterThan(0);
+    for (const line of uses) expect(line).toMatch(/^uses: [\w./-]+@[0-9a-f]{40} # v\d/);
+  });
+
+  test('dependabot and the bug template exist', () => {
+    expect(existsSync(join(ROOT, '.github', 'dependabot.yml'))).toBe(true);
+    expect(existsSync(join(ROOT, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'))).toBe(true);
   });
 });
