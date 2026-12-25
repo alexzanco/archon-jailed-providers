@@ -3,6 +3,23 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
+## 0.5.0 (unreleased)
+
+### Fixed
+
+- `agy`: a successful reply that only mentions an auth or quota phrase is no longer
+  discarded. Reply text is searched for failure phrases only when the run failed or replied
+  nothing.
+- `claude-cli`: a model alias (`sonnet`, `opus`, `haiku`, `[1m]` suffix included) no longer
+  fails the turn after it ran.
+- `agy`: a file write that was denied or canceled fails `misconfigured` and names
+  `assistants.agy.dangerouslySkipPermissions`.
+- `claude-cli`: a supervisor status other than `ok` fails the turn even when the CLI printed a
+  result.
+- A content-filter refusal, a stall or a non-zero exit inside the jail is classified
+  `unknown`, so Archon does not retry it (and pay again) unless the node asks with
+  `retry.on_error: all`. It was `transient`.
+
 ## 0.4.0
 
 ### Upgrading

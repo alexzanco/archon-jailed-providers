@@ -364,7 +364,7 @@ exit 1
     expect(resetAt).toBeLessThanOrEqual(Date.now() + 43_000);
   });
 
-  test('fails transient on the Gemini content-filter refusal', async () => {
+  test('fails unknown, so without a retry, on the Gemini content-filter refusal', async () => {
     const fakeAgy = exe(
       'agy-refusal',
       '#!/bin/sh\nprintf "%s" "Your prompt could not be submitted. It may violate the Generative AI Prohibited Use policy."\n'
@@ -375,7 +375,7 @@ exit 1
           assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
         })
       ),
-      'transient'
+      'unknown'
     );
     expect(failure.evidence).toContain('prompt could not be submitted');
   });
@@ -1336,5 +1336,113 @@ describe('AgyProvider: credential check', () => {
     ).toMatchObject({
       state: 'check_failed',
     });
+  });
+});
+
+describe('AgyProvider: keeping good turns, naming bad ones', () => {
+  const run = (binary: string, config: Record<string, unknown> = {}) =>
+    collect(
+      new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
+        assistantConfig: { agyBinaryPath: binary, allowUnjailed: true, ...config },
+      })
+    );
+
+  test.each([
+    'The log line "authentication required" means the token expired; please sign in again.',
+    'RESOURCE_EXHAUSTED (code 429) is how the API says the quota is exceeded.',
+    'AGY_ERROR: {"short_error":"quoted","error_code":429}',
+  ])('returns a successful reply that explains a failure unchanged: %s', async reply => {
+    const fakeAgy = exe('agy-explains', `#!/bin/sh\ncat <<'REPLY'\n${reply}\nREPLY\n`);
+    const chunks = await run(fakeAgy);
+    expect(text(chunks)).toEqual([reply]);
+    expect(resultOf(chunks).isError).toBeUndefined();
+  });
+
+  test('still fails auth on an empty reply or on stderr with exit 0', async () => {
+    const empty = exe('agy-auth-empty', '#!/bin/sh\necho "Error: not logged in" >&2\n');
+    expectFailure(await run(empty), 'auth');
+    const replied = exe('agy-auth-stderr', '#!/bin/sh\necho "please sign in" >&2\nprintf hi\n');
+    expectFailure(await run(replied), 'auth');
+  });
+
+  const CONVERSATION = '7e1f0a52-3c1b-4f3e-9a7d-2b8c5d9e4f10';
+  const DENIED = {
+    step_index: 2,
+    type: 'GENERIC',
+    status: 'ERROR',
+    content:
+      'Encountered error in step execution: permission check failed for write_file ' +
+      '"/w/note.md": user denied permission for write_file(/w/note.md)',
+  };
+  const CANCELED = { step_index: 2, type: 'GENERIC', status: 'CANCELED', content: 'canceled' };
+  const writeCall = {
+    step_index: 1,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    tool_calls: [{ name: 'write_file', args: { Path: '/w/note.md' } }],
+  };
+
+  function transcriptAgy(name: string, steps: unknown[], reply = ''): string {
+    const appDataDir = join(tmpRoot, `${name}-data`);
+    const rows = join(tmpRoot, `${name}.jsonl`);
+    writeFileSync(rows, steps.map(step => `${JSON.stringify(step)}\n`).join(''));
+    return exe(
+      name,
+      `#!/bin/sh
+log_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--log-file" ]; then shift; log_file="$1"; fi
+  shift
+done
+dir="${appDataDir}/brain/${CONVERSATION}/.system_generated/logs"
+mkdir -p "$dir"
+printf 'CLI app data directory: %s\\nPrint mode: conversation=%s\\n' "${appDataDir}" "${CONVERSATION}" > "$log_file"
+cp "${rows}" "$dir/transcript_full.jsonl"
+printf '%s' '${reply}'
+`
+    );
+  }
+
+  test.each([
+    ['denied', DENIED],
+    ['canceled', CANCELED],
+  ])('a %s write is misconfigured and names the setting', async (kind, step) => {
+    for (const transcriptToolEvents of [true, false]) {
+      const fakeAgy = transcriptAgy(`agy-write-${kind}`, [writeCall, step]);
+      const failure = expectFailure(await run(fakeAgy, { transcriptToolEvents }), 'misconfigured');
+      expect(failure.evidence).toContain('assistants.agy.dangerouslySkipPermissions');
+    }
+  });
+
+  test('a denied write that a later write made good is not a failure', async () => {
+    const fakeAgy = transcriptAgy(
+      'agy-write-recovered',
+      [
+        writeCall,
+        DENIED,
+        { ...writeCall, step_index: 3 },
+        { step_index: 4, type: 'GENERIC', status: 'DONE', content: 'written' },
+      ],
+      'done'
+    );
+    expect(text(await run(fakeAgy))).toEqual(['done']);
+  });
+
+  test('any supervisor status but ok fails the turn, and is not retried', async () => {
+    const fakeAgy = exe('agy-stall', '#!/bin/sh\nprintf ok\n');
+    const stalled = exe(
+      'stalled-supervisor',
+      `#!/bin/sh\necho '{"status":"AUTHOR_TURN_EXIT_STALLED","returncode":0,"stdout":"reply","stderr":""}'\n`
+    );
+    const failure = expectFailure(
+      await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          nodeConfig: jailed(stalled, policy('stalled')),
+        })
+      ),
+      'unknown'
+    );
+    expect(failure.evidence).toContain('AUTHOR_TURN_EXIT_STALLED');
   });
 });

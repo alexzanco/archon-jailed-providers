@@ -286,7 +286,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       yield* tools.cancelOpen();
       const summary = summarizeStream(streamText);
       const resultEvent = classifyExit(plan, exit, streamText, proc.stderr(), envelope, summary);
-      if (plan.model && summary.model && !summary.model.startsWith(plan.model)) {
+      if (plan.model && summary.model && !ranRequestedModel(plan.model, summary.model)) {
         throw misconfigured(`claude CLI ran ${summary.model}, not the requested ${plan.model}`);
       }
       const reported = summary.sessionId ?? sessionId;
@@ -623,6 +623,25 @@ export function buildClaudeArgs(input: {
   return args;
 }
 
+/**
+ * Whether the model that ran is the one asked for. An alias (`sonnet`, `opus`, ...) accepts
+ * any model of its family, `opusplan` uses two families, and `default` and `best` name
+ * none. A full id must be a prefix of the id that ran. The `[1m]` context suffix is not
+ * part of the model's identity.
+ */
+export function ranRequestedModel(requested: string, ran: string): boolean {
+  const bare = (id: string): string => id.toLowerCase().replace(/\[1m\]$/, '');
+  const want = bare(requested);
+  const got = bare(ran);
+  if (want === 'default' || want === 'best') return true;
+  const families =
+    want === 'opusplan' ? ['opus', 'sonnet'] : MODEL_ALIASES.has(want) ? [want] : undefined;
+  if (!families) return got.startsWith(want);
+  return families.some(family => new RegExp(`(^|-)${family}(-|$)`).test(got));
+}
+
+const MODEL_ALIASES: ReadonlySet<string> = new Set(['sonnet', 'opus', 'haiku', 'fable']);
+
 /** `CLAUDE_BIN_PATH`, then `assistants.claude-cli.claudeBinaryPath`, then PATH. */
 export function resolveClaudeBinary(
   configured: string | undefined,
@@ -650,7 +669,8 @@ export function resolveClaudeBinary(
 /**
  * Decide what a finished run means. Returns the `result` event, or throws the classified
  * failure: auth, the CLI's reported error, a jail setup failure (misconfigured), the
- * supervisor's budget abort, or a crash (transient).
+ * supervisor's budget abort, a supervisor status other than `ok` (unknown, so never
+ * retried), or a crash (transient).
  */
 function classifyExit(
   plan: ClaudeTurnPlan,
@@ -670,7 +690,7 @@ function classifyExit(
   if (envelope && SUPERVISOR_SETUP_FAILURES.has(envelope.status)) {
     throw misconfigured(`supervisor reported ${envelope.status}. ${detail}`);
   }
-  if (result) return result;
+  if (result && (!envelope || envelope.status === 'ok')) return result;
   if (isAuthFailure(`${stdout}\n${stderr}`)) {
     throw new TurnFailure('auth', `claude CLI is not authenticated. ${detail}. ${SETUP_HINT}`);
   }
@@ -680,11 +700,18 @@ function classifyExit(
       `claude CLI was terminated by signal ${exit.signal}. ${detail}`
     );
   }
+  if (envelope && envelope.status !== 'ok') {
+    // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+    // the same turn again.
+    throw new TurnFailure(
+      'unknown',
+      `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}). ${detail}`
+    );
+  }
   if (envelope) {
     throw new TurnFailure(
       'transient',
-      `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}) ` +
-        `without a result. ${detail}`
+      `claude CLI ended without a result (exit ${String(envelope.returncode)}). ${detail}`
     );
   }
   if (plan.supervisor && exit.code !== 0) {

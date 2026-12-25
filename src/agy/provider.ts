@@ -143,6 +143,7 @@ export class AgyProvider implements IAgentProvider {
     let proc: RunningProcess | undefined;
     let conversationId: string | undefined;
     let announced = false;
+    let deniedWrite: string | undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
@@ -198,6 +199,8 @@ export class AgyProvider implements IAgentProvider {
               announced = true;
               chunks.push({ type: 'session', sessionId: conversationId });
             }
+          } else if (event.kind === 'write') {
+            deniedWrite = event.denied;
           } else if (event.kind === 'call') {
             chunks.push(...tools.start(event.id, event.name, event.input).chunks);
           } else if (event.id !== undefined) {
@@ -237,7 +240,7 @@ export class AgyProvider implements IAgentProvider {
       const logText = readIfExists(capture.logFilePath, capture.directory) ?? '';
       conversationId = agyConversationIdFromLog(logText) ?? conversationId;
       yield* tools.cancelOpen();
-      const text = classifyExit(plan, exit, proc.stdout(), proc.stderr(), logText);
+      const text = classifyExit(plan, exit, proc.stdout(), proc.stderr(), logText, deniedWrite);
       if (resumeSessionId && conversationId && conversationId !== resumeSessionId) {
         throw new TurnFailure(
           'unknown',
@@ -578,27 +581,47 @@ function tokenSeedArgs(
 
 /**
  * Decide what a finished run means. Returns the reply text, or throws the classified
- * failure: auth, AGY's structured backend error, the content filter's refusal (transient,
- * so the engine retries the same iteration), a jail setup failure (misconfigured), a crash
- * (transient), or a model the run did not honour (misconfigured).
+ * failure: auth, AGY's structured backend error, the content filter's refusal, a denied
+ * file write (misconfigured), a jail setup failure (misconfigured), a supervisor status
+ * other than `ok` (unknown, so never retried), a crash (transient), or a model the run did
+ * not honour (misconfigured).
+ *
+ * The reply of a successful run is never searched for failure phrases: a reply that only
+ * explains "quota exceeded" is a good reply. stderr is always searched (AGY has reported a
+ * missing login with exit 0), and so is stdout when the run failed or replied nothing.
  */
 function classifyExit(
   plan: AgyTurnPlan,
   exit: { code: number | null; signal: NodeJS.Signals | null },
   rawStdout: string,
   rawStderr: string,
-  logText: string
+  logText: string,
+  deniedWrite: string | undefined
 ): string {
   const envelope = plan.supervisor ? parseSupervisorEnvelope(rawStdout) : undefined;
   const stdout = envelope ? envelope.stdout : rawStdout;
   const stderr = envelope ? `${envelope.stderr}\n${rawStderr}` : rawStderr;
-  const combined = `${stdout}\n${stderr}`;
+  const failed = exit.signal !== null || exit.code !== 0 || (envelope && envelope.status !== 'ok');
+  const combined = failed || stdout.trim() === '' ? `${stdout}\n${stderr}` : stderr;
   const authLine = agyAuthFailureLine(combined);
   if (authLine) throw new TurnFailure('auth', `${authLine.trim()}. ${AGY_AUTH_HINT}`);
   const backend = classifyAgyError(combined);
   if (backend) throw backend;
-  if (isAgyRefusal(stdout)) throw new TurnFailure('transient', `AGY refusal: ${stdout.trim()}`);
-  const failed = exit.signal !== null || exit.code !== 0 || (envelope && envelope.status !== 'ok');
+  // The content filter refuses the same content again, so it is not retried.
+  if (isAgyRefusal(stdout)) throw new TurnFailure('unknown', `AGY refusal: ${stdout.trim()}`);
+  if (
+    deniedWrite !== undefined &&
+    !plan.config.dangerouslySkipPermissions &&
+    !exit.signal &&
+    envelope?.status !== 'BUDGET_ABORT' &&
+    !(envelope && SUPERVISOR_SETUP_FAILURES.has(envelope.status))
+  ) {
+    throw misconfigured(
+      `AGY was not allowed to write a file (${previewText(deniedWrite, 300)}). Print mode ` +
+        'cannot ask for permission: set assistants.agy.dangerouslySkipPermissions: true for ' +
+        'a jailed node that writes files.'
+    );
+  }
   if (failed) {
     const detail = `stderr: ${previewText(stderr) || '(empty)'}; stdout: ${previewText(stdout) || '(empty)'}`;
     if (exit.signal)
@@ -613,8 +636,10 @@ function classifyExit(
       if (envelope.status === 'BUDGET_ABORT') {
         throw new TurnFailure('budget_exceeded', `supervisor reported BUDGET_ABORT. ${detail}`);
       }
+      // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+      // the same turn again.
       throw new TurnFailure(
-        'transient',
+        'unknown',
         `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
       );
     }

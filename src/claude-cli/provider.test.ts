@@ -837,3 +837,50 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     expect((await check(keyFile(0o644))).state).toBe('unusable');
   });
 });
+
+describe('ClaudeCliProvider: keeping good turns, naming bad ones', () => {
+  const run = (claude: string, model: string) =>
+    collect(
+      new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, unjailed(claude, { model }))
+    );
+
+  test.each([
+    ['sonnet', 'claude-sonnet-5-6'],
+    ['opus', 'claude-opus-5-5'],
+    ['haiku', 'claude-haiku-4-5-20251001'],
+    ['haiku', 'claude-3-5-haiku-20241022'],
+    ['sonnet[1m]', 'claude-sonnet-5-6[1m]'],
+    ['sonnet[1m]', 'claude-sonnet-5-6'],
+    ['claude-opus-5-5[1m]', 'claude-opus-5-5'],
+    ['opusplan', 'claude-sonnet-5-6'],
+    ['default', 'claude-opus-5-5'],
+  ])('accepts %s when %s ran', async (requested, ran) => {
+    const claude = fakeClaude('claude-alias', streamJson('__SESSION__', { model: ran }));
+    expect(resultOf(await run(claude, requested)).isError).toBeUndefined();
+  });
+
+  test.each([
+    ['sonnet', 'claude-haiku-4-5'],
+    ['opus[1m]', 'claude-sonnet-5-6'],
+    ['claude-opus-5-5[1m]', 'claude-opus-4-1'],
+  ])('refuses %s when %s ran', async (requested, ran) => {
+    const claude = fakeClaude('claude-wrong-family', streamJson('__SESSION__', { model: ran }));
+    expectFailure(await run(claude, requested), 'misconfigured');
+  });
+
+  test.each(['AUTHOR_EXIT_NONZERO', 'AUTHOR_TURN_EXIT_STALLED'])(
+    'supervisor status %s fails a turn that has a result, and is not retried',
+    async status => {
+      const claude = fakeClaude('claude-nonzero');
+      const chunks = await collect(
+        new ClaudeCliProvider().sendQuery(
+          'hi',
+          tmpRoot,
+          undefined,
+          jailed(fakeSupervisor(`sup-${status}`, status), claude)
+        )
+      );
+      expect(expectFailure(chunks, 'unknown').evidence).toContain(status);
+    }
+  );
+});

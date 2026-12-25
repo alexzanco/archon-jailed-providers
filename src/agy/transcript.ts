@@ -12,12 +12,15 @@ import { userHome } from '../jail/home';
 export type AgyEvent =
   | { kind: 'session'; conversationId: string }
   | { kind: 'call'; id: string; name: string; input?: Record<string, unknown> }
-  | { kind: 'result'; id?: string; name: string; output: string };
+  | { kind: 'result'; id?: string; name: string; output: string }
+  /** A file write ended: `denied` says why it was not allowed, undefined that it was done. */
+  | { kind: 'write'; denied?: string };
 
 interface AgyTranscriptStep {
   step_index?: unknown;
   type?: unknown;
   content?: unknown;
+  status?: unknown;
   tool_calls?: unknown;
 }
 
@@ -70,11 +73,14 @@ export async function* tailAgyTranscript(input: {
         if (location) yield { kind: 'session', conversationId: location.conversationId };
       }
     }
-    if (location && input.toolEvents) {
+    if (location) {
       const next = readNewText(location.transcriptPath, offset, input.captureRoot);
       if (next) {
         offset = next.offset;
-        yield* parser.parseText(next.text);
+        // Write outcomes are read even with tool events off: they decide the turn.
+        for (const event of parser.parseText(next.text)) {
+          if (input.toolEvents || event.kind === 'write') yield event;
+        }
       }
     }
     if (finished) return;
@@ -120,12 +126,15 @@ export class AgyTranscriptParser {
       const output = parseToolResult(step);
       if (output === undefined) continue;
       const matching = this.pending.shift();
+      const name = matching?.name ?? readableToolName(step.type);
       events.push({
         kind: 'result',
         ...(matching ? { id: matching.id } : {}),
-        name: matching?.name ?? readableToolName(step.type),
+        name,
         output,
       });
+      const write = writeOutcome(step, name, output);
+      if (write) events.push(write);
     }
     return events;
   }
@@ -228,6 +237,30 @@ function parseToolCalls(
 function parseToolResult(step: AgyTranscriptStep): string | undefined {
   if (typeof step.type !== 'string' || !isToolResultStepType(step.type)) return undefined;
   return typeof step.content === 'string' ? step.content : '';
+}
+
+/** File-writing tools, by their readable names (`write_file` is `Write File`). */
+const WRITE_TOOL = /write|replace|edit/i;
+const DENIED_WRITE =
+  /(?:permission check failed for|user denied permission for) \w*(?:write|replace|edit)/i;
+
+/**
+ * How a file write ended. Print mode cannot ask for permission, so AGY records a refused
+ * write as an error naming the permission check, or as a canceled step.
+ */
+function writeOutcome(
+  step: AgyTranscriptStep,
+  name: string,
+  output: string
+): { kind: 'write'; denied?: string } | undefined {
+  const refused = step.status === 'ERROR' && DENIED_WRITE.test(output);
+  if (!refused && !WRITE_TOOL.test(name)) return undefined;
+  if (refused) {
+    const line = output.split('\n').find(entry => DENIED_WRITE.test(entry));
+    return { kind: 'write', denied: line?.trim() ?? name };
+  }
+  if (step.status === 'CANCELED') return { kind: 'write', denied: `${name} was canceled` };
+  return step.status === 'DONE' ? { kind: 'write' } : undefined;
 }
 
 function isToolResultStepType(type: string): boolean {

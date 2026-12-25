@@ -398,7 +398,7 @@ describe('agy plugin conformance', () => {
         ),
         failure(
           'content-filter refusal',
-          'transient',
+          'unknown',
           'prompt could not be submitted',
           agyEnv(undefined, {
             STUB_STDOUT:
