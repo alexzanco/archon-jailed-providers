@@ -72,6 +72,28 @@ archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
 Install only the one you use. To pin a release, append a tag, for example `@v0.5.0`.
+`archon plugin add` and `update` without a tag take the latest release that is not a
+prerelease, so name the tag to install a `-rc` release. To upgrade or roll back, see
+[UPGRADING.md](UPGRADING.md).
+
+## Verify a release
+
+```sh
+gh release download v<version> --repo alexzanco/archon-jailed-providers
+gh attestation verify <file> --repo alexzanco/archon-jailed-providers
+sha256sum --check checksums.txt
+```
+
+Run `gh attestation verify` for each executable you use. It proves that this repository's
+release workflow built those bytes. The workflow runs on a pushed version tag, builds from
+that commit and attests the executables, `checksums.txt` and `THIRD_PARTY_NOTICES.txt`.
+
+Why it matters: `archon plugin add` checks a download against `checksums.txt` from the same
+release. Whoever can change the release can change both. Only the attestation is independent
+proof. Archon does not check it, so check it yourself: the sha256 that `archon plugin add`
+prints must be the one of the file you verified.
+
+Releases up to v0.5.0 were built on the maintainer's machine and have no attestation.
 
 ## Configure
 
@@ -91,6 +113,7 @@ assistants:
 
 `assistants.claude-cli`:
 
+<!-- keys: claude-cli -->
 | Key | Meaning |
 |---|---|
 | `model` | Default model for `claude --model`. A node's `model` wins. |
@@ -105,9 +128,24 @@ assistants:
 | `maxTurnSeconds` | Longest one turn may run, default 3600. |
 | `logFile` | Plugin log file. |
 
-`assistants.agy`: `model`, `agyBinaryPath`, `printTimeout`, `additionalDirectories`, `sandbox`,
-`dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (login token seeded
-into a fresh jail), `supervisorBin`, `supervisorPaths`, `allowUnjailed`, `maxTurnSeconds`, `logFile`.
+`assistants.agy`:
+
+<!-- keys: agy -->
+| Key | Meaning |
+|---|---|
+| `model` | Default model. A node's `model` wins. |
+| `agyBinaryPath` | The `agy` binary. Overrides `AGY_BIN_PATH` and autodetection. |
+| `printTimeout` | Passed to `agy --print-timeout`, for example `5m0s`. |
+| `additionalDirectories` | Extra directories, each passed as `--add-dir`. |
+| `sandbox` | Pass AGY's own `--sandbox` flag. In a jail, `sandbox.enabled` decides. |
+| `dangerouslySkipPermissions` | Pass `--dangerously-skip-permissions`, see below. |
+| `transcriptToolEvents` | Report tool calls from AGY's transcript. Default true. |
+| `oauthTokenPath` | Login token file seeded into a fresh jail. Default: AGY's own token file, when it exists. A path set here must exist. |
+| `supervisorBin` | Supervisor used when a node names none. |
+| `supervisorPaths` | Directories whose executables a node's `supervisor_bin` may name, see below. |
+| `allowUnjailed` | Let a node without a jail run unjailed. Default off: such a node is refused. |
+| `maxTurnSeconds` | Longest one turn may run, default 3600. |
+| `logFile` | Plugin log file. |
 
 Unknown keys are refused.
 
@@ -152,21 +190,78 @@ A node declares its jail under `sandbox`. The plugin validates it and fails the 
 and `supervisor_bin` are expanded from the turn's environment; an unset variable is an error,
 never an empty path.
 
+This workflow publishes the node's policy and supervisor, runs one jailed node and cleans
+up. It needs two files of yours, outside the repository: the policy at
+`~/.config/my-jail/policy.json` and your supervisor at `~/.local/lib/my-jail/supervisor`.
+List `~/.local/lib/my-jail` in `assistants.claude-cli.supervisorPaths`.
+
+<!-- example: jailed-workflow -->
 ```yaml
-- id: write
-  provider: claude-cli     # or agy
-  command: write-note
-  sandbox:
-    os: bwrap
-    policy_path: ${POLICY_PATH}
-    supervisor_bin: ${SUPERVISOR_BIN}   # or assistants.<id>.supervisorBin
-    fail_closed: true
-    budget:                             # optional per-turn limits
-      enforcement: enforce              # or report: a warning, the turn goes on
-      max_tool_calls: 12
-      max_wall_seconds: 600
+name: write-note
+description: One jailed step.
+nodes:
+  - id: publish
+    always_run: true              # publish again when a run is resumed
+    bash: |
+      set -euo pipefail
+      run="${XDG_RUNTIME_DIR:?}/archon-jail/${WORKFLOW_ID:?}"
+      install -d -m 700 "$XDG_RUNTIME_DIR/archon-jail" "$run" "$run/write"
+      install -m 600 "$HOME/.config/my-jail/policy.json" "$run/write/policy.json"
+      ln -sfn "$HOME/.local/lib/my-jail/supervisor" "$run/write/supervisor"
+
+  - id: write
+    depends_on: [publish]
+    provider: claude-cli          # or agy
+    prompt: Write a three-sentence note about sandboxes.
+    sandbox:
+      os: bwrap
+      policy_path: ${XDG_RUNTIME_DIR}/archon-jail/${WORKFLOW_ID}/write/policy.json
+      supervisor_bin: ${XDG_RUNTIME_DIR}/archon-jail/${WORKFLOW_ID}/write/supervisor
+      fail_closed: true
+      budget:                     # optional per-turn limits
+        enforcement: enforce      # or report: a warning, the turn goes on
+        max_tool_calls: 12
+        max_wall_seconds: 600
+
+  - id: cleanup
+    depends_on: [write]
+    trigger_rule: all_done        # also after a failed step
+    bash: |
+      rm -rf "${XDG_RUNTIME_DIR:?}/archon-jail/${WORKFLOW_ID:?}"
 ```
 
+### The per-run folder
+
+Archon does not put a node's output into another node's `sandbox`. The plugin only expands
+`${VAR}`. So a workflow publishes each jail at a fixed place that the run's variables name:
+
+```text
+${XDG_RUNTIME_DIR}/archon-jail/<run id>/<slot>/policy.json
+${XDG_RUNTIME_DIR}/archon-jail/<run id>/<slot>/supervisor
+```
+
+This is a convention of the workflows, not something the plugin requires. zai-core's
+`examples/hello-note` uses the same one.
+
+- `<run id>` is `$WORKFLOW_ID`, which Archon sets for bash nodes and for AI turns. `<slot>`
+  names the jailed step, so two steps of a run can have different policies.
+- A bash node of the workflow writes the folder before the jailed step. Nothing else does:
+  neither Archon nor the plugin.
+- Folders are mode 0700 and `policy.json` is 0600. `supervisor` is the executable or a link to
+  it. A link is followed before the trust check, so trust the directory of the real file.
+- The workflow removes the run's folder in a last node with `trigger_rule: all_done`. A run
+  that is killed leaves it behind; `$XDG_RUNTIME_DIR` is emptied at logout or reboot.
+- Do not publish into the repository folder. A jailed step may be allowed to write there, and
+  it could then change the policy or the supervisor of the next step. The policy must not
+  make `$XDG_RUNTIME_DIR/archon-jail` visible to the jail.
+- `XDG_RUNTIME_DIR` must be set for the Archon process. A login session sets it; a system
+  service or a container may not.
+
+### Node options
+
+`sandbox`:
+
+<!-- keys: sandbox -->
 | Key | Meaning |
 |---|---|
 | `os` | `bwrap`. Required to get a jail. |
@@ -174,7 +269,19 @@ never an empty path.
 | `supervisor_bin` | Supervisor executable. Falls back to `supervisorBin` in the config. One of the two is required. |
 | `fail_closed` | Accepted, without effect: a node that declares a jail never runs unjailed. |
 | `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |
-| `budget` | `enforcement`, `max_tool_calls`, `max_tool_result_bytes`, `max_single_tool_result_bytes`, `max_wall_seconds`, `forbidden_path_globs`. |
+| `budget` | Per-turn limits, see the next table. |
+
+`sandbox.budget`:
+
+<!-- keys: budget -->
+| Key | Meaning |
+|---|---|
+| `enforcement` | `enforce` (default) stops the turn. `report` only warns. |
+| `max_tool_calls` | Most tool calls in a turn. |
+| `max_tool_result_bytes` | Most bytes of all tool results together. |
+| `max_single_tool_result_bytes` | Most bytes of one tool result. |
+| `max_wall_seconds` | Longest the turn may run. |
+| `forbidden_path_globs` | Patterns that must not appear in a tool input or result. |
 
 Tool limits count what the CLI's transcripts and final output show, subagents included
 (`claude-cli`). With `assistants.agy.transcriptToolEvents: false` only `max_wall_seconds`
@@ -189,12 +296,34 @@ Jailed sessions live under `ARCHON_PROVIDER_SESSIONS_DIR`, else
 Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`,
 next to `supervisor.json`, the supervisor's report of the turn without the CLI's stdout.
 
+### Supervisor exit codes
+
+The plugins use the supervisor's exit code only as zero or non-zero. The envelope's `status`
+says why a turn failed. So the exit codes of `zai-core` 0.x and those of 1.0 (0, 2 and 120 to
+125) both work. A turn whose supervisor exits non-zero without a readable envelope fails; with
+no result from the CLI it fails `misconfigured`.
+
 ### Long prompts
 
 Linux refuses a command argument of 128 KiB or more. `claude-cli` passes a prompt over
 100 KiB on stdin; a jailed node then needs a supervisor with `run --stdin-file`
 (`zai-core-sandbox` from `zai-core` 0.11.0), else the turn fails `misconfigured`. `agy` takes
 its prompt only as an argument and fails `misconfigured` over 131071 bytes.
+
+## Stability
+
+From 1.0.0 on, these do not change in an incompatible way within 1.x:
+
+- the plugin ids, the provider ids and the executable names;
+- the `assistants.<id>` keys and the `sandbox` and `sandbox.budget` keys above, with their
+  meanings and defaults. A minor release may add optional keys. Unknown keys stay refused;
+- `${VAR}` expansion in `policy_path` and `supervisor_bin`;
+- the supervisor command line and the envelope `{status, returncode, stdout, stderr}` as
+  described here. A new supervisor flag is passed only for a feature that needs it.
+
+Not covered: log lines, the wording of failure evidence, the session folders, and the files
+under `$ARTIFACTS_DIR`. A release speaks one Archon provider protocol, so a new Archon may
+need a new release, see [UPGRADING.md](UPGRADING.md).
 
 ## Security model
 

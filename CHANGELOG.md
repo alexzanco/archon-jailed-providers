@@ -3,6 +3,21 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
+## Unreleased
+
+### Added
+
+- Releases are built by a workflow from a version tag, with GitHub artifact attestations for
+  the executables, `checksums.txt` and `THIRD_PARTY_NOTICES.txt`. See "Verify a release" in
+  the README.
+- [UPGRADING.md](UPGRADING.md): upgrade and roll back the plugins together with Archon.
+- The README documents the per-run folder that workflows publish a jail in, lists every
+  config key and node option, and says what is stable in 1.x.
+
+### Fixed
+
+- The README workflow example works as written. It used variables that Archon does not set.
+
 ## 0.5.0
 
 ### Upgrading (breaking)
