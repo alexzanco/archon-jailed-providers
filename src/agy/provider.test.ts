@@ -1446,3 +1446,42 @@ printf '%s' '${reply}'
     expect(failure.evidence).toContain('AUTHOR_TURN_EXIT_STALLED');
   });
 });
+
+describe('AgyProvider: budgets hold', () => {
+  test('refuses an enforced tool budget when tool events are off', async () => {
+    const fakeAgy = exe('agy-events-off', '#!/bin/sh\nprintf ok\n');
+    const run = (budget: Record<string, unknown>) =>
+      collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: {
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+            allowUnjailed: true,
+          },
+          nodeConfig: { sandbox: { budget } },
+        })
+      );
+    for (const budget of [
+      { max_tool_calls: 1 },
+      { max_tool_result_bytes: 1 },
+      { forbidden_path_globs: ['**/secret'] },
+    ]) {
+      const failure = expectFailure(await run(budget), 'misconfigured');
+      expect(failure.evidence).toContain('transcriptToolEvents');
+    }
+    expect(text(await run({ max_wall_seconds: 60 }))).toEqual(['ok']);
+    expect(text(await run({ max_tool_calls: 1, enforcement: 'report' }))).toEqual(['ok']);
+  });
+
+  test('maxTurnSeconds ends a turn that never ends', async () => {
+    const fakeAgy = exe('agy-hangs', '#!/bin/sh\nexec sleep 30\n');
+    const started = Date.now();
+    const chunks = await collect(
+      new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+        assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true, maxTurnSeconds: 1 },
+      })
+    );
+    expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+});

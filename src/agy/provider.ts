@@ -42,6 +42,8 @@ import {
   failedResult,
   type RunningProcess,
   startProcess,
+  startTurnLimit,
+  stopFailure,
   ToolCallTracker,
   TurnStop,
   toTurnFailure,
@@ -144,9 +146,11 @@ export class AgyProvider implements IAgentProvider {
     let conversationId: string | undefined;
     let announced = false;
     let deniedWrite: string | undefined;
+    let disarm = (): void => undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
+      disarm = startTurnLimit(stop, config.maxTurnSeconds);
       plan = planTurn(prompt, config, options, env, resumeSessionId !== undefined, exceeded => {
         tools.onBudgetExceeded(exceeded);
         if (exceeded.enforcement === 'enforce') stop.trigger({ kind: 'budget', exceeded });
@@ -233,7 +237,7 @@ export class AgyProvider implements IAgentProvider {
           pluginLog().info('agy.turn_cancelled', {});
           return;
         }
-        throw budgetFailure(stopped.exceeded);
+        throw stopFailure(stopped, AGY_PROVIDER_ID);
       }
 
       const exit = await proc.exited;
@@ -299,6 +303,7 @@ export class AgyProvider implements IAgentProvider {
       yield failedResult(failure, capture?.retain ? sessionId : undefined);
       yield { type: 'settled' };
     } finally {
+      disarm();
       options.abortSignal?.removeEventListener('abort', onAbort);
       plan?.fuse?.dispose();
       if (proc) await proc.terminate();
@@ -447,6 +452,23 @@ function planTurn(
   // A jailed conversation lives in its jailed HOME: never resume it unconfined.
   if (sandbox.supervisor && resuming) sandbox.supervisor.failClosed = true;
   const budget = resolveBudget(sandbox.budget);
+  // Tool limits count the transcript's tool events: without them they would never trip.
+  if (budget?.enforcement === 'enforce' && config.transcriptToolEvents === false) {
+    const limit = (
+      [
+        'max_tool_calls',
+        'max_tool_result_bytes',
+        'max_single_tool_result_bytes',
+        'forbidden_path_globs',
+      ] as const
+    ).find(name => budget[name] !== undefined);
+    if (limit) {
+      throw misconfigured(
+        `sandbox.budget.${limit} cannot be enforced with assistants.agy.transcriptToolEvents: ` +
+          'false; turn tool events on, or set enforcement: report.'
+      );
+    }
+  }
   if (!sandbox.supervisor && !config.allowUnjailed) {
     throw misconfigured(
       'agy refuses to run unconfined: declare sandbox.os=bwrap with policy_path (and ' +
@@ -655,10 +677,6 @@ function classifyExit(
   }
   if (plan.model) assertModelPinHonoured(plan.model, logText);
   return stdout.trim();
-}
-
-function budgetFailure(exceeded: BudgetExceeded): TurnFailure {
-  return new TurnFailure('budget_exceeded', exceeded.evidence);
 }
 
 /**

@@ -19,6 +19,17 @@ Releases before 0.4.0 are described on the
 - A content-filter refusal, a stall or a non-zero exit inside the jail is classified
   `unknown`, so Archon does not retry it (and pay again) unless the node asks with
   `retry.on_error: all`. It was `transient`.
+- `claude-cli`: the tool calls of subagents, and calls seen only in the final output, now
+  count against the budget. An enforced budget crossed by them fails the turn.
+  **Workflows that start subagents will see higher numbers than before**, also with
+  `enforcement: report`, where this shows as new warnings.
+- `agy`: an enforced tool budget with `transcriptToolEvents: false` is `misconfigured`; it
+  could never trip.
+- `forbidden_path_globs` matching is linear. A long tool result without spaces could block
+  the plugin for minutes.
+- Every turn now has a total time limit, `assistants.<id>.maxTurnSeconds` (default 3600),
+  because heartbeats keep Archon's idle timeout from firing. A turn over it fails
+  `budget_exceeded`.
 
 ## 0.4.0
 

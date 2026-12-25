@@ -365,11 +365,11 @@ describe('ClaudeCliProvider: jailed turns', () => {
     const transcript = [
       JSON.stringify({
         type: 'assistant',
-        message: { content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { path: 'x' } }] },
+        message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { path: 'x' } }] },
       }),
       JSON.stringify({
         type: 'user',
-        message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] },
       }),
       JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }),
     ].join('\n');
@@ -883,4 +883,89 @@ describe('ClaudeCliProvider: keeping good turns, naming bad ones', () => {
       expect(expectFailure(chunks, 'unknown').evidence).toContain(status);
     }
   );
+});
+
+describe('ClaudeCliProvider: budgets hold', () => {
+  const callLine = (id: string): string =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: id } }] },
+    });
+  const calls = (prefix: string, count: number): string =>
+    Array.from({ length: count }, (_, index) => callLine(`${prefix}${index}`)).join('\n');
+
+  /** A jailed CLI that writes `main` and `subagent` transcripts and prints `final`. */
+  function transcribingClaude(
+    name: string,
+    parts: { main?: string; subagent?: string; final?: string; sleep?: number }
+  ): string {
+    for (const part of ['main', 'subagent'] as const) {
+      writeFileSync(join(tmpRoot, `${name}.${part}`), parts[part] ? `${parts[part]}\n` : '');
+    }
+    writeFileSync(join(tmpRoot, `${name}.final`), `${parts.final ?? streamJson('__SESSION__')}\n`);
+    return exe(
+      name,
+      '#!/bin/sh\n' +
+        'session=""\n' +
+        'while [ "$#" -gt 0 ]; do\n' +
+        '  case "$1" in --session-id|--resume) shift; session="$1" ;; esac\n' +
+        '  shift\n' +
+        'done\n' +
+        'dir="$HOME/.claude/projects/-repo"\n' +
+        'mkdir -p "$dir/$session/subagents"\n' +
+        `cat "${tmpRoot}/${name}.main" >> "$dir/$session.jsonl"\n` +
+        `cat "${tmpRoot}/${name}.subagent" >> "$dir/$session/subagents/agent-1.jsonl"\n` +
+        `sleep ${parts.sleep ?? 0}\n` +
+        `sed "s/__SESSION__/$session/g" "${tmpRoot}/${name}.final"\n`
+    );
+  }
+
+  const run = (claude: string, sandbox: Record<string, unknown>) =>
+    collect(
+      new ClaudeCliProvider().sendQuery(
+        'hi',
+        tmpRoot,
+        undefined,
+        jailed(exe('sup-budgets', HOME_SUPERVISOR), claude, sandbox)
+      )
+    );
+  const limit = (count: number) => ({ budget: { max_tool_calls: count } });
+
+  test('counts the tool calls of subagents', async () => {
+    const claude = transcribingClaude('claude-subagent', {
+      main: callLine('main'),
+      subagent: calls('sub', 50),
+      sleep: 30,
+    });
+    const failure = expectFailure(await run(claude, limit(3)), 'budget_exceeded');
+    expect(failure.evidence).toMatch(/max_tool_calls/);
+  }, 20_000);
+
+  test('counts tool calls first seen in the final stream', async () => {
+    const claude = transcribingClaude('claude-final-calls', {
+      main: callLine('tu1'),
+      final: `${calls('late', 5)}\n${streamJson('__SESSION__')}`,
+    });
+    expectFailure(await run(claude, limit(3)), 'budget_exceeded');
+    const within = await run(claude, limit(6));
+    expect(within.filter(chunk => chunk.type === 'tool_call')).toHaveLength(6);
+    expect(resultOf(within).isError).toBeUndefined();
+  });
+
+  test('enforces the budget when the final stream is the only record', async () => {
+    const claude = fakeClaude('claude-replay-budget');
+    expectFailure(await run(claude, limit(0)), 'budget_exceeded');
+  });
+
+  test('maxTurnSeconds ends a turn that never ends, whatever the budget says', async () => {
+    const claude = exe('claude-hangs', '#!/bin/sh\nexec sleep 30\n');
+    const started = Date.now();
+    const chunks = await collect(
+      new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, {
+        assistantConfig: { allowUnjailed: true, claudeBinaryPath: claude, maxTurnSeconds: 1 },
+      })
+    );
+    expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
 });

@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { type Dirent, existsSync, lstatSync, readdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { TokenUsage } from '@archon/provider-contract';
 import { readCapturedText } from '../jail/capture-fs';
 import { pluginLog } from '../jail/log';
@@ -140,7 +140,13 @@ export async function* tailTranscripts(
       if (text === undefined) continue;
       const lines = completeLines(text, offsets.get(file) ?? 0, finished);
       offsets.set(file, lines.offset);
-      for (const line of lines.lines) yield* claudeEvents(line);
+      const subagent = basename(dirname(file)) === 'subagents';
+      for (const line of lines.lines) {
+        for (const event of claudeEvents(line)) {
+          // A subagent's tool calls count; its words are not the turn's.
+          if (!subagent || event.kind === 'call' || event.kind === 'tool_result') yield event;
+        }
+      }
     }
     if (finished) return;
     await sleep(TRANSCRIPT_POLL_MS);
@@ -171,19 +177,43 @@ function readTranscript(file: string, captureRoot: string): string | undefined {
   }
 }
 
-/** Every `<session>.jsonl` below `<home>/.claude/projects/<project>/`. */
+/**
+ * Every transcript below `<home>/.claude/projects/<project>/`: `<session>.jsonl`, and the
+ * `<session>/subagents/*.jsonl` a subagent writes its own tool calls to.
+ */
 export function transcriptFiles(projects: string): string[] {
   if (!existsSync(projects)) return [];
   const files: string[] = [];
-  for (const entry of readdirSync(projects, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(projects, entry.name);
-    // Regular files only: a symlink or FIFO is never listed (and reads refuse them anyway).
-    for (const file of readdirSync(dir, { withFileTypes: true })) {
-      if (file.isFile() && file.name.endsWith('.jsonl')) files.push(join(dir, file.name));
+  // Real directories and regular files only: a symlink or FIFO is never listed (and reads
+  // refuse them anyway).
+  for (const project of directories(projects)) {
+    files.push(...transcriptsIn(project));
+    for (const session of directories(project)) {
+      files.push(...transcriptsIn(join(session, 'subagents')));
     }
   }
   return files.sort();
+}
+
+function directories(path: string): string[] {
+  return entries(path)
+    .filter(entry => entry.isDirectory())
+    .map(entry => join(path, entry.name));
+}
+
+function transcriptsIn(path: string): string[] {
+  return entries(path)
+    .filter(entry => entry.isFile() && entry.name.endsWith('.jsonl'))
+    .map(entry => join(path, entry.name));
+}
+
+/** A directory's entries; none when it is missing, not a directory or a symlink. */
+function entries(path: string): Dirent[] {
+  try {
+    return lstatSync(path).isDirectory() ? readdirSync(path, { withFileTypes: true }) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** The lines after `offset` that end in a newline (all of them once `final`). */

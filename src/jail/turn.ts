@@ -255,8 +255,37 @@ export async function* withTicks<T>(
   }
 }
 
+/**
+ * Longest a turn may run unless `assistants.<id>.maxTurnSeconds` says otherwise. Heartbeats
+ * keep Archon's idle timeout from ever firing, so the plugin needs a total limit of its own.
+ */
+export const DEFAULT_MAX_TURN_SECONDS = 3600;
+
+/** Stop the turn after its total time limit. Returns the function that disarms it. */
+export function startTurnLimit(stop: TurnStop, seconds = DEFAULT_MAX_TURN_SECONDS): () => void {
+  const timer = setTimeout(() => stop.trigger({ kind: 'turn_limit', seconds }), seconds * 1000);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
+/** The failure of a turn that a budget or the time limit stopped. */
+export function stopFailure(
+  cause: Exclude<StopCause, { kind: 'cancel' }>,
+  providerId: string
+): TurnFailure {
+  return new TurnFailure(
+    'budget_exceeded',
+    cause.kind === 'budget'
+      ? cause.exceeded.evidence
+      : `the turn ran longer than assistants.${providerId}.maxTurnSeconds (${cause.seconds}s)`
+  );
+}
+
 /** Why a running turn stopped early. */
-export type StopCause = { kind: 'cancel' } | { kind: 'budget'; exceeded: BudgetExceeded };
+export type StopCause =
+  | { kind: 'cancel' }
+  | { kind: 'budget'; exceeded: BudgetExceeded }
+  | { kind: 'turn_limit'; seconds: number };
 
 /** One-shot stop latch for a turn: the first cause wins. */
 export class TurnStop {

@@ -95,11 +95,12 @@ assistants:
 | `oauthTokenPath` | `claude setup-token` token file (one line, mode 0600). Default `$CLAUDE_OAUTH_TOKEN_FILE`, then `~/.config/claude/oauth-token`. |
 | `supervisorBin` | Supervisor used when a node names none. |
 | `allowUnjailed` | Let a node without a jail run unjailed. Default off: such a node is refused. |
+| `maxTurnSeconds` | Longest one turn may run, default 3600. |
 | `logFile` | Plugin log file. |
 
 `assistants.agy`: `model`, `agyBinaryPath`, `printTimeout`, `additionalDirectories`, `sandbox`,
 `dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (login token seeded
-into a fresh jail), `supervisorBin`, `allowUnjailed`, `logFile`.
+into a fresh jail), `supervisorBin`, `allowUnjailed`, `maxTurnSeconds`, `logFile`.
 
 Unknown keys are refused.
 
@@ -153,6 +154,11 @@ never an empty path.
 | `fail_closed` | Default `true`: if the jail cannot be built, the turn fails. |
 | `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |
 | `budget` | `enforcement`, `max_tool_calls`, `max_tool_result_bytes`, `max_single_tool_result_bytes`, `max_wall_seconds`, `forbidden_path_globs`. |
+
+Tool limits count what the CLI's transcripts and final output show, subagents included
+(`claude-cli`). With `assistants.agy.transcriptToolEvents: false` only `max_wall_seconds`
+can be enforced. Apart from the budget, every turn ends after
+`assistants.<id>.maxTurnSeconds`: heartbeats keep Archon's idle timeout from firing.
 
 A node without a jail is refused unless `assistants.<id>.allowUnjailed: true`. Archon ignores
 `sandbox` on `loop:` nodes, so a jailed turn must be a prompt or command node.

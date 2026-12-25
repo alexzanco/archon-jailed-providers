@@ -43,6 +43,8 @@ import {
   type ProcessExit,
   type RunningProcess,
   startProcess,
+  startTurnLimit,
+  stopFailure,
   ToolCallTracker,
   TurnStop,
   toTurnFailure,
@@ -141,9 +143,11 @@ export class ClaudeCliProvider implements IAgentProvider {
     let sessionId = resumeSessionId;
     let announced = false;
     let retain = false;
+    let disarm = (): void => undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
+      disarm = startTurnLimit(stop, config.maxTurnSeconds);
       if (resumeSessionId !== undefined && !isSessionId(resumeSessionId)) {
         throw misconfigured(`Invalid Claude session ID: ${resumeSessionId}`);
       }
@@ -219,6 +223,8 @@ export class ClaudeCliProvider implements IAgentProvider {
       let lastEmit = Date.now();
       let liveEvents = 0;
       let textBlocks = 0;
+      // The same call can show up in a transcript and again in the final stream.
+      const seenCalls = new Set<string>();
       const onEvent = (event: ClaudeEvent): ProviderChunk[] => {
         liveEvents += 1;
         const chunks: ProviderChunk[] = [];
@@ -232,6 +238,8 @@ export class ClaudeCliProvider implements IAgentProvider {
           textBlocks += 1;
           chunks.push({ type: 'agent_message_chunk', text: event.text });
         } else if (event.kind === 'call') {
+          if (event.id !== 'tool' && seenCalls.has(event.id)) return chunks;
+          seenCalls.add(event.id);
           chunks.push(...tools.start(event.id, event.name, event.input).chunks);
         } else if (event.kind === 'tool_result') {
           chunks.push(
@@ -268,21 +276,25 @@ export class ClaudeCliProvider implements IAgentProvider {
           pluginLog().info('claude_cli.turn_cancelled', {});
           return;
         }
-        throw new TurnFailure('budget_exceeded', stopped.exceeded.evidence);
+        throw stopFailure(stopped, CLAUDE_CLI_PROVIDER_ID);
       }
 
       const exit = await proc.exited;
       const envelope = plan.supervisor ? parseSupervisorEnvelope(proc.stdout()) : undefined;
       const streamText = envelope ? envelope.stdout : proc.stdout();
-      if (capture && liveEvents === 0) {
-        // No transcript to follow (a supervisor that passes stdout through, or a CLI that
-        // wrote none): the final stream is the only record.
-        for (const line of streamText.split('\n')) {
-          for (const event of claudeEvents(line)) {
-            for (const chunk of onEvent(event)) yield chunk;
-          }
+      // A transcript can be missing or incomplete (a supervisor that passes stdout through, a
+      // CLI that wrote none), so the final stream is read too: whole when nothing was seen
+      // live, else only for the tool calls no transcript showed. All of them count.
+      const replayAll = capture !== undefined && liveEvents === 0;
+      for (const line of capture ? streamText.split('\n') : []) {
+        for (const event of claudeEvents(line)) {
+          if (!replayAll && event.kind !== 'call' && event.kind !== 'tool_result') continue;
+          for (const chunk of onEvent(event)) yield chunk;
         }
       }
+      // The replay (or the last transcript lines) may have crossed an enforced budget.
+      const late = stop.stopped();
+      if (late && late.kind !== 'cancel') throw stopFailure(late, CLAUDE_CLI_PROVIDER_ID);
       yield* tools.cancelOpen();
       const summary = summarizeStream(streamText);
       const resultEvent = classifyExit(plan, exit, streamText, proc.stderr(), envelope, summary);
@@ -350,6 +362,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       yield failedResult(failure, announced ? sessionId : undefined);
       yield { type: 'settled' };
     } finally {
+      disarm();
       options.abortSignal?.removeEventListener('abort', onAbort);
       plan?.fuse?.dispose();
       if (proc) await proc.terminate();
