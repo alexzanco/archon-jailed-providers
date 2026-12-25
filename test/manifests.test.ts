@@ -40,6 +40,17 @@ describe('plugin manifests', () => {
     expect(() => releaseAsset('x', 'bun-linux-x64-baseline')).toThrow();
   });
 
+  test('README disclaims affiliation and the changelog carries the upgrade note', () => {
+    const read = (name: string): string =>
+      readFileSync(join(ROOT, name), 'utf8').replace(/\s+/g, ' ');
+    expect(read('README.md')).toContain(
+      'not affiliated with or endorsed by Anthropic, Google or the Archon project'
+    );
+    const changelog = read('CHANGELOG.md');
+    expect(changelog).toContain('~/.config/zai-core/');
+    expect(changelog).toContain('Archon 0.20.0 or later');
+  });
+
   test('package version and plugin version agree', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
     expect(pkg.version).toBe(PLUGIN_VERSION);

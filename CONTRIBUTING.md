@@ -4,7 +4,8 @@ Pull requests are welcome. For a larger change, open an issue first.
 
 ## Setup
 
-You need [Bun](https://bun.sh).
+You need [Bun](https://bun.sh), version 1.4.5: the build and its tests refuse another one,
+because the third-party notices name that release's sources (see `scripts/notices.ts`).
 
 ```sh
 bun install
