@@ -55,6 +55,12 @@ describe('plugin manifests', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
     expect(pkg.version).toBe(PLUGIN_VERSION);
   });
+
+  test('README pin and changelog name the version being released', () => {
+    const read = (name: string): string => readFileSync(join(ROOT, name), 'utf8');
+    expect(read('README.md')).toContain(`for example \`@v${PLUGIN_VERSION}\``);
+    expect(read('CHANGELOG.md')).toContain(`## ${PLUGIN_VERSION}\n`);
+  });
 });
 
 describe('repository files', () => {
