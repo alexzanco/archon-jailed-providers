@@ -168,6 +168,13 @@ Jailed sessions live under `ARCHON_PROVIDER_SESSIONS_DIR`, else
 Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`,
 next to `supervisor.json`, the supervisor's report of the turn without the CLI's stdout.
 
+### Long prompts
+
+Linux refuses a command argument of 128 KiB or more. `claude-cli` passes a prompt over
+100 KiB on stdin; a jailed node then needs a supervisor with `run --stdin-file`
+(`zai-core-sandbox` from `zai-core` 0.11.0), else the turn fails `misconfigured`. `agy` takes
+its prompt only as an argument and fails `misconfigured` over 131071 bytes.
+
 ## Security model
 
 What the design provides:

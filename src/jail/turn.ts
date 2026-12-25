@@ -42,12 +42,17 @@ export function startProcess(input: {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** Written to the process's stdin, which is otherwise closed. */
+  stdin?: string;
 }): RunningProcess {
   const child = spawn(input.command, input.args, {
     cwd: input.cwd,
     env: input.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [input.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
+  // A process that exits without reading it all closes the pipe: its exit says why.
+  child.stdin?.on('error', () => undefined);
+  child.stdin?.end(input.stdin);
   let stdout = '';
   let stderr = '';
   child.stdout?.setEncoding('utf8');

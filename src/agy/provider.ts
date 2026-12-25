@@ -17,6 +17,7 @@ import { resolveBudget } from '../fuse/resolve';
 import { capturedSize } from '../jail/follow';
 import { misconfigured, previewText, TurnFailure } from '../jail/failure';
 import { configurePluginLog, pluginLog } from '../jail/log';
+import { MAX_ARGUMENT_BYTES } from '../jail/long-prompt';
 import {
   buildSupervisedCommand,
   claimSessionFolder,
@@ -501,6 +502,15 @@ function planTurn(
     options.outputFormat?.type === 'json_schema'
       ? augmentPromptForJsonSchema(prompt, options.outputFormat.schema)
       : prompt;
+  // AGY takes the prompt as an argument only: its stdin input needs `--output-format
+  // stream-json`, a different output from the one read here.
+  const promptBytes = Buffer.byteLength(finalPrompt, 'utf8');
+  if (promptBytes > MAX_ARGUMENT_BYTES) {
+    throw misconfigured(
+      `the prompt is ${promptBytes} bytes; agy takes it as one argument, which Linux limits ` +
+        `to ${MAX_ARGUMENT_BYTES} bytes. Pass large inputs as files the step reads.`
+    );
+  }
   // Inside the OS jail AGY's own sandbox stays off unless the node asks for it explicitly.
   const cliSandbox = supervisor
     ? sandbox.cliSandbox === true

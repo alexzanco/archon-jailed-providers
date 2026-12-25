@@ -19,6 +19,12 @@ import { misconfigured, previewText, TurnFailure } from '../jail/failure';
 import { userHome } from '../jail/home';
 import { configurePluginLog, pluginLog } from '../jail/log';
 import {
+  STDIN_FILE_ZAI_CORE_VERSION,
+  STDIN_PROMPT_BYTES,
+  supervisorTakesStdinFile,
+  writePromptFile,
+} from '../jail/long-prompt';
+import {
   buildSupervisedCommand,
   createSessionFolder,
   expandTilde,
@@ -148,6 +154,7 @@ export class ClaudeCliProvider implements IAgentProvider {
     let announced = false;
     let retain = false;
     let disarm = (): void => undefined;
+    let promptFile: ReturnType<typeof writePromptFile> | undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
@@ -161,6 +168,20 @@ export class ClaudeCliProvider implements IAgentProvider {
       });
       tools = new ToolCallTracker(CLAUDE_CLI_PROVIDER_ID, plan.fuse);
       if (stop.stopped()) return;
+
+      // Too long for one argument: the CLI reads it from stdin instead.
+      const promptBytes = Buffer.byteLength(prompt, 'utf8');
+      const onStdin = promptBytes > STDIN_PROMPT_BYTES;
+      if (onStdin && plan.supervisor) {
+        if (!(await supervisorTakesStdinFile(plan.supervisor.path, buildEnv(env)))) {
+          throw misconfigured(
+            `the prompt is ${promptBytes} bytes, more than one argument can carry, and ` +
+              `supervisor ${plan.supervisor.path} has no \`run --stdin-file\`: use ` +
+              `zai-core-sandbox from zai-core ${STDIN_FILE_ZAI_CORE_VERSION} or later.`
+          );
+        }
+        if (stop.stopped()) return;
+      }
 
       const newSessionId = resumeSessionId ? undefined : randomUUID();
       sessionId = resumeSessionId ?? newSessionId;
@@ -183,8 +204,11 @@ export class ClaudeCliProvider implements IAgentProvider {
         retain = capture.resumed;
       }
 
+      if (onStdin && plan.supervisor) {
+        promptFile = writePromptFile(CLAUDE_CLI_PROVIDER_ID, prompt);
+      }
       const args = buildClaudeArgs({
-        prompt,
+        ...(onStdin ? {} : { prompt }),
         ...(plan.model ? { model: plan.model } : {}),
         ...(plan.effort ? { effort: plan.effort } : {}),
         ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -206,6 +230,7 @@ export class ClaudeCliProvider implements IAgentProvider {
                   name,
                 ]),
                 ...(plan.relay ? ['--credential', `${plan.relay.kind}:${plan.relay.path}`] : []),
+                ...(promptFile ? ['--stdin-file', promptFile.path] : []),
               ],
               binary: plan.binary,
               args,
@@ -220,7 +245,12 @@ export class ClaudeCliProvider implements IAgentProvider {
       });
       // A resumed session appends to its transcript: follow from its current end.
       const offsets = capture ? transcriptOffsets(capture.directory) : undefined;
-      proc = startProcess({ ...command, cwd, env: buildEnv(env, plan.secrets) });
+      proc = startProcess({
+        ...command,
+        cwd,
+        env: buildEnv(env, plan.secrets),
+        ...(onStdin && !plan.supervisor ? { stdin: prompt } : {}),
+      });
 
       const running = proc;
       const heartbeatMs = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
@@ -372,6 +402,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       options.abortSignal?.removeEventListener('abort', onAbort);
       plan?.fuse?.dispose();
       if (proc) await proc.terminate();
+      promptFile?.remove();
       if (capture && !retain) rmSync(capture.directory, { recursive: true, force: true });
     }
   }
@@ -617,7 +648,8 @@ function planCredential(
 }
 
 export function buildClaudeArgs(input: {
-  prompt: string;
+  /** Absent when the CLI reads it from stdin. */
+  prompt?: string;
   model?: string;
   effort?: string;
   resumeSessionId?: string;
@@ -638,7 +670,7 @@ export function buildClaudeArgs(input: {
   else if (input.newSessionId) args.push('--session-id', input.newSessionId);
   if (input.schema) args.push('--json-schema', JSON.stringify(input.schema));
   // A command file starts with `---` frontmatter; after `--` it is the prompt, not an option.
-  args.push('--', input.prompt);
+  if (input.prompt !== undefined) args.push('--', input.prompt);
   return args;
 }
 

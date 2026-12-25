@@ -35,6 +35,9 @@ Releases before 0.4.0 are described on the
   a child process with a time limit, only when `gen_metadata` is a plain table.
 - `agy`: a turn that no conversation claimed leaves no folder behind, so no copy of the
   seeded login stays on disk.
+- `claude-cli`: a prompt over 100 KiB goes to the CLI on stdin; it failed with `E2BIG`. A
+  jailed node needs `zai-core-sandbox` from `zai-core` 0.11.0 for it. `agy` now says
+  `misconfigured`, with the limit, for a prompt over 131071 bytes.
 
 ### Added
 

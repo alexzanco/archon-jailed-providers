@@ -52,6 +52,8 @@ import { pluginLog } from './log';
  *       `author-home/<dest>` before starting the CLI.
  *     `--pass-env <NAME>` (claude-cli): forward host env var `NAME` into the jail by name.
  *       Nothing else from the plugin's environment is implied.
+ *     `--stdin-file <path>` (claude-cli, a prompt over 100 KiB): give host file `<path>` to
+ *       the CLI as stdin. `run --help` must name the option, or such a prompt is refused.
  * - Everything after `--` is the CLI command, run unchanged.
  * - The supervisor must stay in the plugin's process group (no `setsid`): the Archon host
  *   SIGKILLs the plugin's whole group after a turn settles, and a cancelled turn's
