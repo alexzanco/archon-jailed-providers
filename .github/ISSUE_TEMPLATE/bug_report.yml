@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report vulnerabilities here; see SECURITY.md.
+        Remove tokens, addresses, prompts, transcripts and other personal data before posting.
+  - type: input
+    id: version
+    attributes:
+      label: Plugin and version
+      placeholder: provider-claude-cli v0.4.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system, Archon, supervisor and CLI versions
+      placeholder: Ubuntu 24.04, Archon 0.20.2, zai-core 0.9.1, claude or agy version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The workflow node with its sandbox block, and the error message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true

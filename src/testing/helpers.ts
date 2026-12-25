@@ -66,6 +66,11 @@ function varint(value: number): number[] {
   }
 }
 
+/** A length-delimited protobuf field. */
+function message(field: number, body: number[]): number[] {
+  return [...varint(field * 8 + 2), ...varint(body.length), ...body];
+}
+
 /** A conversation database shaped like AGY's (see agy/token-usage.ts). */
 export function writeGenMetadata(
   path: string,
@@ -80,12 +85,8 @@ export function writeGenMetadata(
       [3, step.output],
       [5, step.cached],
     ].flatMap(([field, value]) => [...varint((field ?? 0) * 8), ...varint(value ?? 0)]);
-    const blob = new Uint8Array([
-      ...new TextEncoder().encode('prefix'),
-      0x12,
-      fields.length,
-      ...fields,
-    ]);
+    // The usage message sits at field path 1/17/2.
+    const blob = new Uint8Array(message(1, message(17, message(2, fields))));
     database.run('INSERT INTO gen_metadata VALUES (?, ?)', [index + 1, blob]);
   });
   database.close();

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
@@ -40,8 +40,41 @@ describe('plugin manifests', () => {
     expect(() => releaseAsset('x', 'bun-linux-x64-baseline')).toThrow();
   });
 
+  test('README disclaims affiliation and the changelog carries the upgrade note', () => {
+    const read = (name: string): string =>
+      readFileSync(join(ROOT, name), 'utf8').replace(/\s+/g, ' ');
+    expect(read('README.md')).toContain(
+      'not affiliated with or endorsed by Anthropic, Google or the Archon project'
+    );
+    const changelog = read('CHANGELOG.md');
+    expect(changelog).toContain('~/.config/zai-core/');
+    expect(changelog).toContain('Archon 0.20.0 or later');
+  });
+
   test('package version and plugin version agree', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
     expect(pkg.version).toBe(PLUGIN_VERSION);
+  });
+
+  test('README pin and changelog name the version being released', () => {
+    const read = (name: string): string => readFileSync(join(ROOT, name), 'utf8');
+    expect(read('README.md')).toContain(`for example \`@v${PLUGIN_VERSION}\``);
+    expect(read('CHANGELOG.md')).toContain(`## ${PLUGIN_VERSION}\n`);
+  });
+});
+
+describe('repository files', () => {
+  test('every action is pinned to a commit SHA', () => {
+    const dir = join(ROOT, '.github', 'workflows');
+    const uses = readdirSync(dir).flatMap(
+      file => readFileSync(join(dir, file), 'utf8').match(/uses:.*/g) ?? []
+    );
+    expect(uses.length).toBeGreaterThan(0);
+    for (const line of uses) expect(line).toMatch(/^uses: [\w./-]+@[0-9a-f]{40} # v\d/);
+  });
+
+  test('dependabot and the bug template exist', () => {
+    expect(existsSync(join(ROOT, '.github', 'dependabot.yml'))).toBe(true);
+    expect(existsSync(join(ROOT, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'))).toBe(true);
   });
 });

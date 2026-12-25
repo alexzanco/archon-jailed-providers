@@ -24,9 +24,22 @@ function varint(value: number): number[] {
   }
 }
 
+/** A length-delimited protobuf field. */
+function message(field: number, body: number[]): number[] {
+  return [...varint(field * 8 + 2), ...varint(body.length), ...body];
+}
+
+function usageBytes(fields: [number, number][]): number[] {
+  return fields.flatMap(([field, value]) => [...varint(field * 8), ...varint(value)]);
+}
+
+/** A gen_metadata blob as AGY nests it: the usage message sits at field path 1/17/2. */
+function blob(usage: number[]): Uint8Array {
+  return new Uint8Array(message(1, [...varint(3 * 8), 1, ...message(17, message(2, usage))]));
+}
+
 function step(fields: [number, number][]): Uint8Array {
-  const body = fields.flatMap(([field, value]) => [...varint(field * 8), ...varint(value)]);
-  return new Uint8Array([0x0a, 0x02, 0x08, 0x01, 0x12, body.length, ...body]);
+  return blob(usageBytes(fields));
 }
 
 function writeDatabase(name: string, blobs: (Uint8Array | string)[]): string {
@@ -64,17 +77,66 @@ describe('readAgyTokenTotals', () => {
     });
   });
 
-  test('skips rows without a usage message', () => {
-    const path = writeDatabase('skip.db', [
-      'not a blob',
-      new Uint8Array([1, 2, 3]),
-      // fields 1 and 2 but no output count
+  test('reads a usage message of 128 bytes or more (two-byte length)', () => {
+    const usage = [
+      ...usageBytes([
+        [1, 1525],
+        [2, 12981],
+        [3, 423],
+        [5, 77],
+      ]),
+      ...message(9, new Array<number>(150).fill(0x61)),
+    ];
+    expect(usage.length).toBeGreaterThanOrEqual(128);
+    const path = writeDatabase('long.db', [blob(usage)]);
+    expect(readAgyTokenTotals(path)).toEqual({
+      newInput: 12981,
+      cachedInput: 77,
+      output: 423,
+      steps: 1,
+    });
+  });
+
+  test('counts a step whose zero counts protobuf left out', () => {
+    const path = writeDatabase('zero.db', [
       step([
         [1, 1],
         [2, 5],
       ]),
-      // truncated varint
-      new Uint8Array([0x12, 0x04, 0x08, 0xff]),
+    ]);
+    expect(readAgyTokenTotals(path)).toEqual({ newInput: 5, cachedInput: 0, output: 0, steps: 1 });
+  });
+
+  test('skips malformed, truncated and unrelated rows without throwing', () => {
+    const whole = step([
+      [2, 5],
+      [3, 6],
+    ]);
+    const path = writeDatabase('skip.db', [
+      'not a blob',
+      new Uint8Array([]),
+      new Uint8Array([1, 2, 3]),
+      // no token counts
+      step([[1, 1525]]),
+      // the usage shape outside path 1/17/2
+      new Uint8Array(
+        message(
+          2,
+          usageBytes([
+            [1, 1],
+            [2, 5],
+            [3, 6],
+          ])
+        )
+      ),
+      // cut off at every length
+      ...Array.from({ length: whole.length - 1 }, (_, index) => whole.slice(0, index + 1)),
+      // truncated varint inside the usage message
+      blob([0x10, 0xff]),
+      // fixed64 running past the end, a group wire type, field number zero
+      blob([0x10, 0x05, 0x49, 0x01]),
+      blob([0x10, 0x05, 0x4b]),
+      blob([0x10, 0x05, 0x00, 0x01]),
     ]);
     expect(readAgyTokenTotals(path)).toEqual({ newInput: 0, cachedInput: 0, output: 0, steps: 0 });
   });

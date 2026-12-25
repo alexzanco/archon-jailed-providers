@@ -7,7 +7,8 @@ Archon provider plugins that run an AI coding CLI inside a bubblewrap jail inste
 | [`plugins/provider-claude-cli`](plugins/provider-claude-cli) | `claude-cli` | `archon-provider-claude-cli` | Claude Code (`claude -p`) |
 | [`plugins/provider-agy`](plugins/provider-agy) | `agy` | `archon-provider-agy` | Google Antigravity CLI (`agy --print`) |
 
-Status: pre-release.
+Status: pre-release. This is an independent project, not affiliated with or endorsed by
+Anthropic, Google or the Archon project. Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -66,7 +67,7 @@ archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
 archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
-Install only the one you use. To pin a release, append a tag, for example `@v0.3.0`.
+Install only the one you use. To pin a release, append a tag, for example `@v0.4.0`.
 
 ## Configure
 
@@ -189,13 +190,17 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 ```sh
 bun install
 bun run validate      # type-check, lint, unit and conformance tests
-bun run build         # dist/<executable>-linux-x64 + checksums.txt (--all for more targets)
+bun run build         # dist/: executables, notices, checksums.txt (--all for more targets)
 bun scripts/install-local.ts --archon-home /tmp/some-archon-home   # test install without a release
 ```
 
 The conformance suite compiles both plugins and drives them over stdio with stub CLIs and stub
 supervisors. No test needs bubblewrap or calls a model. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+`bun run build` needs Bun 1.4.5: the third-party notices name that release's sources.
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Release executables also contain third-party code, including the
+Bun runtime with its LGPL parts; each release built from 0.4.0 on carries
+`THIRD_PARTY_NOTICES.txt` with those licenses.
