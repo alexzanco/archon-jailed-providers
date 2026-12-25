@@ -3,6 +3,68 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
+## 0.5.0 (unreleased)
+
+### Upgrading (breaking)
+
+- `assistants.claude-cli.auth` has no default any more. It was `subscription`, which puts
+  your setup token into the jail where a step can read it. Set it explicitly: `api-key`
+  (recommended), `subscription-relay` or `subscription`. Without it every turn fails
+  `misconfigured`, `allowUnjailed` turns included.
+- A node's supervisor must be trusted by the operator's config: below a directory in
+  `assistants.<id>.supervisorPaths`, or the file `assistants.<id>.supervisorBin` names.
+  Symlinks are followed first. A node whose `sandbox.supervisor_bin` points elsewhere fails
+  `misconfigured`.
+- `agy`: a node that declares a jail never runs unconfined. `fail_closed: false` with
+  `allowUnjailed: true` used to run it unjailed when the supervisor was missing.
+- No macOS builds are published any more: without a jail there, they could only run
+  unjailed.
+
+### Fixed
+
+- `agy`: a successful reply that only mentions an auth or quota phrase is no longer
+  discarded. Reply text is searched for failure phrases only when the run failed or replied
+  nothing.
+- `claude-cli`: a model alias (`sonnet`, `opus`, `haiku`, `[1m]` suffix included) no longer
+  fails the turn after it ran.
+- `agy`: a file write that was denied or canceled fails `misconfigured` and names
+  `assistants.agy.dangerouslySkipPermissions`.
+- `claude-cli`: a supervisor status other than `ok` fails the turn even when the CLI printed a
+  result.
+- A content-filter refusal, a stall or a non-zero exit inside the jail is classified
+  `unknown`, so Archon does not retry it (and pay again) unless the node asks with
+  `retry.on_error: all`. It was `transient`.
+- `claude-cli`: the tool calls of subagents, and calls seen only in the final output, now
+  count against the budget. An enforced budget crossed by them fails the turn.
+  **Workflows that start subagents will see higher numbers than before**, also with
+  `enforcement: report`, where this shows as new warnings.
+- `agy`: an enforced tool budget with `transcriptToolEvents: false` is `misconfigured`; it
+  could never trip.
+- `forbidden_path_globs` matching is linear. A long tool result without spaces could block
+  the plugin for minutes.
+- Every turn now has a total time limit, `assistants.<id>.maxTurnSeconds` (default 3600),
+  because heartbeats keep Archon's idle timeout from firing. A turn over it fails
+  `budget_exceeded`.
+- Files a jailed step plants no longer stall the plugin: transcripts are followed from a
+  byte offset, asynchronously and with a limit per poll, and AGY's token database is read in
+  a child process with a time limit, only when `gen_metadata` is a plain table.
+- `agy`: a turn that no conversation claimed leaves no folder behind, so no copy of the
+  seeded login stays on disk.
+- `claude-cli`: a prompt over 100 KiB goes to the CLI on stdin; it failed with `E2BIG`. A
+  jailed node needs `zai-core-sandbox` from `zai-core` 0.11.0 for it. `agy` now says
+  `misconfigured`, with the limit, for a prompt over 131071 bytes.
+
+### Added
+
+- `$ARTIFACTS_DIR/provider-sessions/<session>/supervisor.json` records the supervisor's
+  report of a jailed turn (status, return code, stderr; never stdout).
+
+### Development
+
+- CI runs one stub turn per plugin through the released `zai-core` supervisor in a real
+  jail, and one workflow through a pinned Archon (v0.20.2). Bun is pinned (1.4.5), biome
+  is 2.6.11, and the repository has a CODEOWNERS file.
+
 ## 0.4.0
 
 ### Upgrading

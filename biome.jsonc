@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -7,7 +7,7 @@
   },
   "files": {
     // The vendored contract is upstream code at a pinned commit: never reformat it.
-    "includes": ["**", "!vendor", "!dist", "!.agents", "!**/__fixtures__"]
+    "includes": ["**", "!vendor", "!dist", "!.agents", "!**/__fixtures__", "!**/*.md"]
   },
   "formatter": {
     "enabled": true,

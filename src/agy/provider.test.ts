@@ -95,6 +95,7 @@ describe('AgyProvider: unjailed runs (allowUnjailed)', () => {
         env: { AGY_ARGS_FILE: argsFile },
         model: 'Gemini 3.1 Pro (High)',
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           printTimeout: '10s',
           sandbox: true,
@@ -136,6 +137,7 @@ describe('AgyProvider: unjailed runs (allowUnjailed)', () => {
       new AgyProvider().sendQuery('Return status', tmpRoot, undefined, {
         env: { AGY_ARGS_FILE: argsFile },
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           transcriptToolEvents: false,
           allowUnjailed: true,
@@ -162,6 +164,7 @@ describe('AgyProvider: unjailed runs (allowUnjailed)', () => {
         env: { AGY_ARGS_FILE: argsFile },
         model: 'Gemini 3.1 Pro (High)',
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           model: 'Gemini 3.5 Flash (High)',
           sandbox: true,
@@ -191,6 +194,7 @@ describe('AgyProvider: unjailed runs (allowUnjailed)', () => {
       new AgyProvider().sendQuery('transcript only', tmpRoot, undefined, {
         env: { AGY_ARGS_FILE: argsFile },
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           transcriptToolEvents: true,
           allowUnjailed: true,
@@ -229,7 +233,11 @@ printf "%s" "final answer"
     const chunks = await collect(
       new AgyProvider().sendQuery('Run pwd', tmpRoot, undefined, {
         env: { AGY_APP_DATA_DIR: appDataDir, AGY_CONVERSATION_ID: conversationId },
-        assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          allowUnjailed: true,
+        },
       })
     );
     expect(chunks).toEqual([
@@ -276,7 +284,7 @@ printf "%s" "final answer"
     );
     const generator = new AgyProvider().sendQuery('Run pwd', tmpRoot, undefined, {
       env: { AGY_APP_DATA_DIR: appDataDir, AGY_CONVERSATION_ID: conversationId },
-      assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+      assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy, allowUnjailed: true },
     });
     const started = Date.now();
     expect((await generator.next()).value).toEqual({ type: 'session', sessionId: conversationId });
@@ -294,7 +302,11 @@ printf "%s" "final answer"
     const fakeAgy = exe('agy-silent', '#!/bin/sh\nsleep 0.5\nprintf "%s" "late"\n');
     const chunks = await collect(
       new AgyProvider({ heartbeatMs: 100 }).sendQuery('wait', tmpRoot, undefined, {
-        assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          allowUnjailed: true,
+        },
       })
     );
     expect(chunks.filter(chunk => chunk.type === 'heartbeat').length).toBeGreaterThanOrEqual(2);
@@ -312,7 +324,7 @@ describe('AgyProvider: failure classes', () => {
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('hi', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy },
+          assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
         })
       ),
       'misconfigured'
@@ -329,6 +341,7 @@ describe('AgyProvider: failure classes', () => {
       await collect(
         new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
           assistantConfig: {
+            supervisorPaths: [tmpRoot],
             agyBinaryPath: fakeAgy,
             transcriptToolEvents: false,
             allowUnjailed: true,
@@ -353,7 +366,11 @@ exit 1
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            allowUnjailed: true,
+          },
         })
       ),
       'quota_exhausted'
@@ -364,7 +381,7 @@ exit 1
     expect(resetAt).toBeLessThanOrEqual(Date.now() + 43_000);
   });
 
-  test('fails transient on the Gemini content-filter refusal', async () => {
+  test('fails unknown, so without a retry, on the Gemini content-filter refusal', async () => {
     const fakeAgy = exe(
       'agy-refusal',
       '#!/bin/sh\nprintf "%s" "Your prompt could not be submitted. It may violate the Generative AI Prohibited Use policy."\n'
@@ -372,10 +389,14 @@ exit 1
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            allowUnjailed: true,
+          },
         })
       ),
-      'transient'
+      'unknown'
     );
     expect(failure.evidence).toContain('prompt could not be submitted');
   });
@@ -385,7 +406,11 @@ exit 1
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy, allowUnjailed: true },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            allowUnjailed: true,
+          },
         })
       ),
       'transient'
@@ -397,7 +422,11 @@ exit 1
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: join(tmpRoot, 'no-such-agy'), allowUnjailed: true },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: join(tmpRoot, 'no-such-agy'),
+            allowUnjailed: true,
+          },
         })
       ),
       'misconfigured'
@@ -427,7 +456,11 @@ exit 1
       await collect(
         new AgyProvider().sendQuery('pin me', tmpRoot, undefined, {
           model: 'gemini-3.6-flash-medium',
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(supervisor, policy('downgraded-model')),
         })
       ),
@@ -464,7 +497,12 @@ describe('AgyProvider: OS jail', () => {
     const chunks = await collect(
       new AgyProvider().sendQuery('jail me', tmpRoot, undefined, {
         env: { SUPERVISOR_ARGS_FILE: argsFile },
-        assistantConfig: { agyBinaryPath: fakeAgy, sandbox: true, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          sandbox: true,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(fakeSupervisor, policyPath),
       })
     );
@@ -491,7 +529,11 @@ describe('AgyProvider: OS jail', () => {
     const chunks = await collect(
       new AgyProvider().sendQuery('x', tmpRoot, undefined, {
         env: { JAIL_RUNTIME: runtime, WORKFLOW_ID: 'run-7', SUPERVISOR_ARGS_FILE: argsFile },
-        assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(
           '${JAIL_RUNTIME}/archon-jail/${WORKFLOW_ID}/curate/supervisor',
           '${JAIL_RUNTIME}/archon-jail/${WORKFLOW_ID}/curate/policy.json'
@@ -511,7 +553,7 @@ describe('AgyProvider: OS jail', () => {
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('x', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy },
+          assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
           nodeConfig: jailed('zai-core-sandbox', '${NO_SUCH_RUNTIME_VAR}/policy.json'),
         })
       ),
@@ -526,6 +568,7 @@ describe('AgyProvider: OS jail', () => {
     const chunks = await collect(
       new AgyProvider().sendQuery('x', tmpRoot, undefined, {
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           supervisorBin: supervisor,
           transcriptToolEvents: false,
@@ -545,7 +588,12 @@ describe('AgyProvider: OS jail', () => {
     await collect(
       new AgyProvider().sendQuery('jail me', tmpRoot, undefined, {
         env: { AGY_ARGS_FILE: argsFile },
-        assistantConfig: { agyBinaryPath: fakeAgy, sandbox: true, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          sandbox: true,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(exe('explicit-inner-supervisor', EXEC_SUPERVISOR), policy('inner'), {
           enabled: true,
         }),
@@ -569,7 +617,11 @@ describe('AgyProvider: OS jail', () => {
       const chunks = await collect(
         new AgyProvider().sendQuery('seed me', tmpRoot, undefined, {
           env: { SUPERVISOR_ARGS_FILE: argsFile },
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(fakeSupervisor, policy('seeded')),
         })
       );
@@ -597,7 +649,11 @@ describe('AgyProvider: OS jail', () => {
       await collect(
         new AgyProvider().sendQuery('no seed', tmpRoot, undefined, {
           env: { SUPERVISOR_ARGS_FILE: argsFile },
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(fakeSupervisor, policy('unseeded')),
         })
       );
@@ -623,7 +679,11 @@ describe('AgyProvider: OS jail', () => {
         await collect(
           new AgyProvider().sendQuery('seed', tmpRoot, undefined, {
             env: { SUPERVISOR_ARGS_FILE: argsFile },
-            assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+            assistantConfig: {
+              supervisorPaths: [tmpRoot],
+              agyBinaryPath: fakeAgy,
+              transcriptToolEvents: false,
+            },
             nodeConfig: jailed(fakeSupervisor, policy('unified')),
           })
         );
@@ -648,7 +708,12 @@ describe('AgyProvider: OS jail', () => {
     writeFileSync(tokenPath, 'configured-token');
     const options = (oauthTokenPath: string): SendQueryOptions => ({
       env: { SUPERVISOR_ARGS_FILE: argsFile },
-      assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false, oauthTokenPath },
+      assistantConfig: {
+        supervisorPaths: [tmpRoot],
+        agyBinaryPath: fakeAgy,
+        transcriptToolEvents: false,
+        oauthTokenPath,
+      },
       nodeConfig: jailed(fakeSupervisor, policy('configured-token')),
     });
     await collect(new AgyProvider().sendQuery('seed', tmpRoot, undefined, options(tokenPath)));
@@ -672,7 +737,11 @@ describe('AgyProvider: OS jail', () => {
     );
     const ok = await collect(
       new AgyProvider().sendQuery('x', tmpRoot, undefined, {
-        assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(okSupervisor, policy('envelope-ok')),
       })
     );
@@ -684,7 +753,11 @@ describe('AgyProvider: OS jail', () => {
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('x', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(closedSupervisor, policy('envelope-closed')),
         })
       ),
@@ -703,7 +776,11 @@ describe('AgyProvider: OS jail', () => {
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('x', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(broken, policy('broken')),
         })
       ),
@@ -722,35 +799,17 @@ describe('AgyProvider: OS jail', () => {
       await collect(
         new AgyProvider().sendQuery('jail me', tmpRoot, undefined, {
           env: { PATH: join(tmpRoot, 'empty-bin') },
-          assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
           nodeConfig: jailed(supervisorBin, policy('missing-supervisor')),
         })
       ),
       'misconfigured'
     );
     expect(failure.evidence).toContain(`supervisor binary ${supervisorBin} is unavailable`);
-  });
-
-  test('fail_closed: false still needs allowUnjailed to run unconfined', async () => {
-    const fakeAgy = exe('agy-fail-open', '#!/bin/sh\nprintf open\n');
-    const options = (allowUnjailed: boolean): SendQueryOptions => ({
-      assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false, allowUnjailed },
-      nodeConfig: {
-        sandbox: {
-          os: 'bwrap',
-          policy_path: '/p',
-          supervisor_bin: join(tmpRoot, 'nope'),
-          fail_closed: false,
-        },
-      },
-    });
-    expectFailure(
-      await collect(new AgyProvider().sendQuery('x', tmpRoot, undefined, options(false))),
-      'misconfigured'
-    );
-    expect(
-      text(await collect(new AgyProvider().sendQuery('x', tmpRoot, undefined, options(true))))
-    ).toEqual(['open']);
   });
 
   test.each(['policy_path', 'supervisor_bin'] as const)(
@@ -766,7 +825,11 @@ describe('AgyProvider: OS jail', () => {
       expectFailure(
         await collect(
           new AgyProvider().sendQuery('jail me', tmpRoot, undefined, {
-            assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+            assistantConfig: {
+              supervisorPaths: [tmpRoot],
+              agyBinaryPath: fakeAgy,
+              transcriptToolEvents: false,
+            },
             nodeConfig: { sandbox },
           })
         ),
@@ -806,7 +869,11 @@ printf '%s' "counted"
     ]);
     const options = (dbSource: string): SendQueryOptions => ({
       env: { AGY_CONVERSATION_ID: conversationId, AGY_DB_SOURCE: dbSource },
-      assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+      assistantConfig: {
+        supervisorPaths: [tmpRoot],
+        agyBinaryPath: fakeAgy,
+        transcriptToolEvents: false,
+      },
       nodeConfig: jailed(fakeSupervisor, policyPath),
     });
     const first = resultOf(
@@ -883,7 +950,7 @@ HOME="$capture_root/author-home" exec "$@"
         AGY_HOMES_FILE: homesFile,
         AGY_SUPERVISOR_ARGS_DIR: argsDir,
       },
-      assistantConfig: { agyBinaryPath: fakeAgy },
+      assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
       nodeConfig: jailed(fakeSupervisor, policyPath),
     };
     const captureRoot = join(sessionsDir, 'agy', conversationId);
@@ -975,7 +1042,11 @@ done
     );
     const options: SendQueryOptions = {
       env: { AGY_CONVERSATION_ID: conversationId },
-      assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+      assistantConfig: {
+        supervisorPaths: [tmpRoot],
+        agyBinaryPath: fakeAgy,
+        transcriptToolEvents: false,
+      },
       nodeConfig: jailed(fakeSupervisor, policy('expiry')),
     };
     const first = await collect(new AgyProvider().sendQuery('first', tmpRoot, undefined, options));
@@ -1014,7 +1085,11 @@ printf '%s' "answer"
     const chunks = await collect(
       new AgyProvider().sendQuery('first', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId },
-        assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(fakeSupervisor, policy('rename-blocked')),
       })
     );
@@ -1023,11 +1098,8 @@ printf '%s' "answer"
     const pending = readdirSync(join(sessionsDir, 'agy')).filter(name =>
       name.startsWith('.pending-')
     );
-    // The folder stays pending and unmarked: nothing can resume it.
-    expect(pending.length).toBeGreaterThan(0);
-    for (const name of pending) {
-      expect(existsSync(join(sessionsDir, 'agy', `${name}.session.json`))).toBe(false);
-    }
+    // Nothing could resume it, so it does not stay.
+    expect(pending).toEqual([]);
     rmSync(blocker, { recursive: true, force: true });
   });
 
@@ -1044,6 +1116,7 @@ printf '%s' "answer"
     await collect(
       new AgyProvider().sendQuery('prune', tmpRoot, undefined, {
         assistantConfig: {
+          supervisorPaths: [tmpRoot],
           agyBinaryPath: fakeAgy,
           transcriptToolEvents: false,
           allowUnjailed: true,
@@ -1076,13 +1149,17 @@ printf done
     const chunks = await collect(
       new AgyProvider().sendQuery('copy', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId, ARTIFACTS_DIR: artifacts },
-        assistantConfig: { agyBinaryPath: fakeAgy },
+        assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
         nodeConfig: jailed(exe('agy-copy-supervisor', HOME_SUPERVISOR), policy('copy')),
       })
     );
     expect(chunks.at(-1)).toEqual({ type: 'settled' });
     const target = join(artifacts, 'provider-sessions', conversationId);
-    expect(readdirSync(target).sort()).toEqual([`${conversationId}.db`, 'transcript_full.jsonl']);
+    expect(readdirSync(target).sort()).toEqual([
+      `${conversationId}.db`,
+      'supervisor.json',
+      'transcript_full.jsonl',
+    ]);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 
@@ -1110,7 +1187,7 @@ printf done
     const chunks = await collect(
       new AgyProvider().sendQuery('copy', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId, ARTIFACTS_DIR: artifacts },
-        assistantConfig: { agyBinaryPath: fakeAgy },
+        assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
         nodeConfig: jailed(exe('agy-hostile-supervisor', HOME_SUPERVISOR), policy('hostile')),
       })
     );
@@ -1118,7 +1195,7 @@ printf done
     expect(resultOf(chunks).isError).not.toBe(true);
     expect(chunks.some(chunk => chunk.type === 'warning')).toBe(true);
     const target = join(artifacts, 'provider-sessions', conversationId);
-    expect(existsSync(target) ? readdirSync(target) : []).toEqual([]);
+    expect(readdirSync(target)).toEqual(['supervisor.json']);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 
@@ -1142,7 +1219,11 @@ printf done
     const chunks = await collect(
       new AgyProvider().sendQuery('copy', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId, ARTIFACTS_DIR: blocked },
-        assistantConfig: { agyBinaryPath: fakeAgy, transcriptToolEvents: false },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          transcriptToolEvents: false,
+        },
         nodeConfig: jailed(exe('agy-copy-fail-supervisor', HOME_SUPERVISOR), policy('copy-fail')),
       })
     );
@@ -1206,7 +1287,7 @@ wait $!
     const chunks = await collect(
       new AgyProvider().sendQuery('loop', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId, AGY_FINAL_SLEEP: '5' },
-        assistantConfig: { agyBinaryPath: fakeAgy },
+        assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
         nodeConfig: jailed(supervisor, policy('budget'), {
           budget: { enforcement: 'enforce', max_tool_calls: 1 },
         }),
@@ -1232,7 +1313,10 @@ wait $!
     const chunks = await collect(
       new AgyProvider().sendQuery('loop', tmpRoot, undefined, {
         env: { AGY_CONVERSATION_ID: conversationId },
-        assistantConfig: { agyBinaryPath: exe('agy-budget-report', toolLoop) },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: exe('agy-budget-report', toolLoop),
+        },
         nodeConfig: jailed(
           exe('budget-report-supervisor', HOME_SUPERVISOR),
           policy('budget-report'),
@@ -1263,7 +1347,10 @@ wait $!
     const failure = expectFailure(
       await collect(
         new AgyProvider().sendQuery('x', tmpRoot, undefined, {
-          assistantConfig: { agyBinaryPath: exe('agy-bad-budget', '#!/bin/sh\n') },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: exe('agy-bad-budget', '#!/bin/sh\n'),
+          },
           nodeConfig: jailed('sup', '/p', { budget: { max_tool_calls: 'twelve' } }),
         })
       ),
@@ -1278,7 +1365,7 @@ wait $!
     const chunks: ProviderChunk[] = [];
     for await (const chunk of new AgyProvider().sendQuery('loop', tmpRoot, undefined, {
       env: { AGY_CONVERSATION_ID: conversationId, AGY_FINAL_SLEEP: '5' },
-      assistantConfig: { agyBinaryPath: exe('agy-cancel', toolLoop) },
+      assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: exe('agy-cancel', toolLoop) },
       nodeConfig: jailed(exe('cancel-supervisor', HOME_SUPERVISOR), policy('cancel')),
       abortSignal: abort.signal,
     })) {
@@ -1301,7 +1388,7 @@ describe('AgyProvider: credential check', () => {
     mkdirSync(dir, { recursive: true });
     const check = () =>
       new AgyProvider().checkCredential({
-        assistantConfig: { agyBinaryPath: fakeAgy },
+        assistantConfig: { supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy },
         env: { PATH: '', HOME: home },
         signal: new AbortController().signal,
       });
@@ -1320,21 +1407,271 @@ describe('AgyProvider: credential check', () => {
         env: { PATH: '' },
         signal: new AbortController().signal,
       });
-    expect(await check({ agyBinaryPath: fakeAgy, oauthTokenPath: token })).toEqual({
+    expect(
+      await check({ supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy, oauthTokenPath: token })
+    ).toEqual({
       state: 'not_connected',
       source: 'native',
     });
     writeFileSync(token, '');
-    expect(await check({ agyBinaryPath: fakeAgy, oauthTokenPath: token })).toMatchObject({
+    expect(
+      await check({ supervisorPaths: [tmpRoot], agyBinaryPath: fakeAgy, oauthTokenPath: token })
+    ).toMatchObject({
       state: 'unusable',
     });
     writeFileSync(token, 'secret-token-value');
-    const usable = await check({ agyBinaryPath: fakeAgy, oauthTokenPath: token });
+    const usable = await check({
+      supervisorPaths: [tmpRoot],
+      agyBinaryPath: fakeAgy,
+      oauthTokenPath: token,
+    });
     expect(usable).toEqual({ state: 'usable', source: 'native' });
     expect(
-      await check({ agyBinaryPath: join(tmpRoot, 'nope'), oauthTokenPath: token })
+      await check({
+        supervisorPaths: [tmpRoot],
+        agyBinaryPath: join(tmpRoot, 'nope'),
+        oauthTokenPath: token,
+      })
     ).toMatchObject({
       state: 'check_failed',
     });
   });
+});
+
+describe('AgyProvider: keeping good turns, naming bad ones', () => {
+  const run = (binary: string, config: Record<string, unknown> = {}) =>
+    collect(
+      new AgyProvider().sendQuery('hello', tmpRoot, undefined, {
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: binary,
+          allowUnjailed: true,
+          ...config,
+        },
+      })
+    );
+
+  test.each([
+    'The log line "authentication required" means the token expired; please sign in again.',
+    'RESOURCE_EXHAUSTED (code 429) is how the API says the quota is exceeded.',
+    'AGY_ERROR: {"short_error":"quoted","error_code":429}',
+  ])('returns a successful reply that explains a failure unchanged: %s', async reply => {
+    const fakeAgy = exe('agy-explains', `#!/bin/sh\ncat <<'REPLY'\n${reply}\nREPLY\n`);
+    const chunks = await run(fakeAgy);
+    expect(text(chunks)).toEqual([reply]);
+    expect(resultOf(chunks).isError).toBeUndefined();
+  });
+
+  test('still fails auth on an empty reply or on stderr with exit 0', async () => {
+    const empty = exe('agy-auth-empty', '#!/bin/sh\necho "Error: not logged in" >&2\n');
+    expectFailure(await run(empty), 'auth');
+    const replied = exe('agy-auth-stderr', '#!/bin/sh\necho "please sign in" >&2\nprintf hi\n');
+    expectFailure(await run(replied), 'auth');
+  });
+
+  const CONVERSATION = '7e1f0a52-3c1b-4f3e-9a7d-2b8c5d9e4f10';
+  const DENIED = {
+    step_index: 2,
+    type: 'GENERIC',
+    status: 'ERROR',
+    content:
+      'Encountered error in step execution: permission check failed for write_file ' +
+      '"/w/note.md": user denied permission for write_file(/w/note.md)',
+  };
+  const CANCELED = { step_index: 2, type: 'GENERIC', status: 'CANCELED', content: 'canceled' };
+  const writeCall = {
+    step_index: 1,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    tool_calls: [{ name: 'write_file', args: { Path: '/w/note.md' } }],
+  };
+
+  function transcriptAgy(name: string, steps: unknown[], reply = ''): string {
+    const appDataDir = join(tmpRoot, `${name}-data`);
+    const rows = join(tmpRoot, `${name}.jsonl`);
+    writeFileSync(rows, steps.map(step => `${JSON.stringify(step)}\n`).join(''));
+    return exe(
+      name,
+      `#!/bin/sh
+log_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--log-file" ]; then shift; log_file="$1"; fi
+  shift
+done
+dir="${appDataDir}/brain/${CONVERSATION}/.system_generated/logs"
+mkdir -p "$dir"
+printf 'CLI app data directory: %s\\nPrint mode: conversation=%s\\n' "${appDataDir}" "${CONVERSATION}" > "$log_file"
+cp "${rows}" "$dir/transcript_full.jsonl"
+printf '%s' '${reply}'
+`
+    );
+  }
+
+  test.each([
+    ['denied', DENIED],
+    ['canceled', CANCELED],
+  ])('a %s write is misconfigured and names the setting', async (kind, step) => {
+    for (const transcriptToolEvents of [true, false]) {
+      const fakeAgy = transcriptAgy(`agy-write-${kind}`, [writeCall, step]);
+      const failure = expectFailure(await run(fakeAgy, { transcriptToolEvents }), 'misconfigured');
+      expect(failure.evidence).toContain('assistants.agy.dangerouslySkipPermissions');
+    }
+  });
+
+  test('a denied write that a later write made good is not a failure', async () => {
+    const fakeAgy = transcriptAgy(
+      'agy-write-recovered',
+      [
+        writeCall,
+        DENIED,
+        { ...writeCall, step_index: 3 },
+        { step_index: 4, type: 'GENERIC', status: 'DONE', content: 'written' },
+      ],
+      'done'
+    );
+    expect(text(await run(fakeAgy))).toEqual(['done']);
+  });
+
+  test('any supervisor status but ok fails the turn, and is not retried', async () => {
+    const fakeAgy = exe('agy-stall', '#!/bin/sh\nprintf ok\n');
+    const stalled = exe(
+      'stalled-supervisor',
+      `#!/bin/sh\necho '{"status":"AUTHOR_TURN_EXIT_STALLED","returncode":0,"stdout":"reply","stderr":""}'\n`
+    );
+    const failure = expectFailure(
+      await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+          },
+          nodeConfig: jailed(stalled, policy('stalled')),
+        })
+      ),
+      'unknown'
+    );
+    expect(failure.evidence).toContain('AUTHOR_TURN_EXIT_STALLED');
+  });
+});
+
+describe('AgyProvider: budgets hold', () => {
+  test('refuses an enforced tool budget when tool events are off', async () => {
+    const fakeAgy = exe('agy-events-off', '#!/bin/sh\nprintf ok\n');
+    const run = (budget: Record<string, unknown>) =>
+      collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: fakeAgy,
+            transcriptToolEvents: false,
+            allowUnjailed: true,
+          },
+          nodeConfig: { sandbox: { budget } },
+        })
+      );
+    for (const budget of [
+      { max_tool_calls: 1 },
+      { max_tool_result_bytes: 1 },
+      { forbidden_path_globs: ['**/secret'] },
+    ]) {
+      const failure = expectFailure(await run(budget), 'misconfigured');
+      expect(failure.evidence).toContain('transcriptToolEvents');
+    }
+    expect(text(await run({ max_wall_seconds: 60 }))).toEqual(['ok']);
+    expect(text(await run({ max_tool_calls: 1, enforcement: 'report' }))).toEqual(['ok']);
+  });
+
+  test('maxTurnSeconds ends a turn that never ends', async () => {
+    const fakeAgy = exe('agy-hangs', '#!/bin/sh\nexec sleep 30\n');
+    const started = Date.now();
+    const chunks = await collect(
+      new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          agyBinaryPath: fakeAgy,
+          allowUnjailed: true,
+          maxTurnSeconds: 1,
+        },
+      })
+    );
+    expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+});
+
+describe('AgyProvider: what stays on the host', () => {
+  const root = join(sessionsDir, 'agy');
+  const pendingFolders = (): string[] =>
+    readdirSync(root).filter(name => name.startsWith('.pending-'));
+
+  test('a turn no conversation claimed leaves no folder with the seeded login', async () => {
+    const home = join(tmpRoot, 'seed-home');
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), 'secret');
+    // Seeds the token as the real supervisor does, then fails before naming a conversation.
+    const supervisor = exe(
+      'agy-seeding-supervisor',
+      `#!/bin/sh
+while [ "$1" != "--" ]; do
+  if [ "$1" = "--capture-root" ]; then shift; root="$1"; mkdir -p "$root/author-home"; fi
+  if [ "$1" = "--seed-file" ]; then shift; cp "\${1%%:*}" "$root/author-home/token"; fi
+  shift
+done
+echo '{"status":"AUTHOR_EXIT_NONZERO","returncode":1,"stdout":"","stderr":"boom"}'
+exit 1
+`
+    );
+    const before = existsSync(root) ? pendingFolders() : [];
+    await withHome(home, async () => {
+      const chunks = await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: exe('agy-never', '#!/bin/sh\n'),
+          },
+          nodeConfig: jailed(supervisor, policy('seeding')),
+        })
+      );
+      expectFailure(chunks, 'unknown');
+    });
+    expect(pendingFolders()).toEqual(before);
+  });
+
+  test.each(['ok', 'AUTHOR_EXIT_NONZERO'])(
+    'records the supervisor status %s beside the transcript, without stdout',
+    async status => {
+      const conversation = `0000000${status.length % 10}-1111-4222-8333-444444444444`;
+      const supervisor = exe(
+        `agy-record-${status}`,
+        `#!/bin/sh
+while [ "$1" != "--" ]; do
+  if [ "$1" = "--capture-root" ]; then shift; mkdir -p "$1/author-home"; fi
+  shift
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--log-file" ]; then shift; printf 'Print mode: conversation=${conversation}\\n' > "$1"; fi
+  shift
+done
+echo '{"status":"${status}","returncode":0,"stdout":"the private reply","stderr":"note"}'
+`
+      );
+      const artifacts = join(tmpRoot, `record-${status}`);
+      await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          env: { ARTIFACTS_DIR: artifacts },
+          assistantConfig: {
+            supervisorPaths: [tmpRoot],
+            agyBinaryPath: exe('agy-unused', '#!/bin/sh\n'),
+          },
+          nodeConfig: jailed(supervisor, policy(`record-${status}`)),
+        })
+      );
+      const record = readFileSync(
+        join(artifacts, 'provider-sessions', conversation, 'supervisor.json'),
+        'utf8'
+      );
+      expect(JSON.parse(record)).toEqual({ status, returncode: 0, stderr: 'note' });
+    }
+  );
 });

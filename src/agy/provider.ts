@@ -14,9 +14,10 @@ import {
 import type { ProviderLogSink } from '@archon/provider-contract/plugin';
 import { type BudgetExceeded, BudgetFuse } from '../fuse/budget-fuse';
 import { resolveBudget } from '../fuse/resolve';
-import { readCapturedText } from '../jail/capture-fs';
+import { capturedSize } from '../jail/follow';
 import { misconfigured, previewText, TurnFailure } from '../jail/failure';
 import { configurePluginLog, pluginLog } from '../jail/log';
+import { MAX_ARGUMENT_BYTES } from '../jail/long-prompt';
 import {
   buildSupervisedCommand,
   claimSessionFolder,
@@ -26,14 +27,15 @@ import {
   openSessionFolder,
   providerSessionsRoot,
   resolveExecutable,
-  resolveSupervisorPath,
   type SupervisorSpec,
+  trustedSupervisorPath,
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
 import { parseSupervisorEnvelope, SUPERVISOR_SETUP_FAILURES } from '../jail/supervisor-output';
 import {
   copyTranscripts,
+  recordSupervisorReport,
   type TranscriptFile,
   transcriptCopyTarget,
 } from '../jail/transcript-copy';
@@ -42,6 +44,8 @@ import {
   failedResult,
   type RunningProcess,
   startProcess,
+  startTurnLimit,
+  stopFailure,
   ToolCallTracker,
   TurnStop,
   toTurnFailure,
@@ -70,6 +74,7 @@ import {
   agyAppDataDirFromLog,
   agyConversationIdFromLog,
   agyTranscriptPath,
+  readAgyLog,
   tailAgyTranscript,
 } from './transcript';
 
@@ -105,10 +110,11 @@ interface AgyTurnPlan {
 interface Capture {
   directory: string;
   logFilePath: string;
-  /** A resumed jailed conversation reuses its folder. */
+  /**
+   * The folder is a conversation's own (reopened, or claimed once AGY named it): a jailed
+   * conversation's HOME, kept after the turn. Every other folder is removed.
+   */
   resumed: boolean;
-  /** Keep the folder after the turn (jailed runs hold the conversation's HOME). */
-  retain: boolean;
 }
 
 /**
@@ -143,10 +149,13 @@ export class AgyProvider implements IAgentProvider {
     let proc: RunningProcess | undefined;
     let conversationId: string | undefined;
     let announced = false;
+    let deniedWrite: string | undefined;
+    let disarm = (): void => undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
-      plan = planTurn(prompt, config, options, env, resumeSessionId !== undefined, exceeded => {
+      disarm = startTurnLimit(stop, config.maxTurnSeconds);
+      plan = planTurn(prompt, config, options, env, exceeded => {
         tools.onBudgetExceeded(exceeded);
         if (exceeded.enforcement === 'enforce') stop.trigger({ kind: 'budget', exceeded });
       });
@@ -162,11 +171,11 @@ export class AgyProvider implements IAgentProvider {
           ? agyTranscriptPath(jailedAppDataDir(capture.directory), resumeSessionId)
           : undefined;
       const initialOffset = resumedTranscript
-        ? (readIfExists(resumedTranscript, capture.directory)?.length ?? 0)
+        ? (capturedSize(resumedTranscript, capture.directory) ?? 0)
         : 0;
       const tokensBefore =
         capture.resumed && resumeSessionId
-          ? readTokenTotals(capture.directory, resumeSessionId)
+          ? await readTokenTotals(capture.directory, resumeSessionId)
           : undefined;
 
       const command = buildCommand(plan, capture, env, resumeSessionId);
@@ -198,6 +207,8 @@ export class AgyProvider implements IAgentProvider {
               announced = true;
               chunks.push({ type: 'session', sessionId: conversationId });
             }
+          } else if (event.kind === 'write') {
+            deniedWrite = event.denied;
           } else if (event.kind === 'call') {
             chunks.push(...tools.start(event.id, event.name, event.input).chunks);
           } else if (event.id !== undefined) {
@@ -224,20 +235,20 @@ export class AgyProvider implements IAgentProvider {
         yield* tools.cancelOpen();
         if (stopped.kind === 'cancel') {
           conversationId =
-            agyConversationIdFromLog(readIfExists(capture.logFilePath, capture.directory) ?? '') ??
+            agyConversationIdFromLog(readAgyLog(capture.logFilePath, capture.directory) ?? '') ??
             conversationId;
           retainSession(capture, plan, cwd, conversationId ?? resumeSessionId);
           pluginLog().info('agy.turn_cancelled', {});
           return;
         }
-        throw budgetFailure(stopped.exceeded);
+        throw stopFailure(stopped, AGY_PROVIDER_ID);
       }
 
       const exit = await proc.exited;
-      const logText = readIfExists(capture.logFilePath, capture.directory) ?? '';
+      const logText = readAgyLog(capture.logFilePath, capture.directory) ?? '';
       conversationId = agyConversationIdFromLog(logText) ?? conversationId;
       yield* tools.cancelOpen();
-      const text = classifyExit(plan, exit, proc.stdout(), proc.stderr(), logText);
+      const text = classifyExit(plan, exit, proc.stdout(), proc.stderr(), logText, deniedWrite);
       if (resumeSessionId && conversationId && conversationId !== resumeSessionId) {
         throw new TurnFailure(
           'unknown',
@@ -252,7 +263,9 @@ export class AgyProvider implements IAgentProvider {
       if (sessionId) result.sessionId = sessionId;
       if (resumeSessionId) result.resumed = true;
       const tokensAfter =
-        plan.supervisor && sessionId ? readTokenTotals(capture.directory, sessionId) : undefined;
+        plan.supervisor && sessionId
+          ? await readTokenTotals(capture.directory, sessionId)
+          : undefined;
       if (tokensAfter) result.tokens = agyTurnTokenUsage(tokensAfter, tokensBefore);
       else result.tokensUnknown = true;
       if (options.outputFormat?.type === 'json_schema') {
@@ -261,6 +274,7 @@ export class AgyProvider implements IAgentProvider {
         else pluginLog().warn('agy.structured_output_parse_failed', {});
       }
       yield* finishCapture(capture, plan, cwd, sessionId, env, logText);
+      if (plan.supervisor) recordSupervisorReport(sessionId, env, proc.stdout());
       pluginLog().info('agy.turn_completed', {
         session: sessionId ? sessionPreview(sessionId) : null,
         tokens: result.tokens ?? null,
@@ -289,17 +303,20 @@ export class AgyProvider implements IAgentProvider {
           cwd,
           sessionId,
           env,
-          readIfExists(capture.logFilePath, capture.directory) ?? ''
+          readAgyLog(capture.logFilePath, capture.directory) ?? ''
         );
+        if (plan.supervisor && proc) recordSupervisorReport(sessionId, env, proc.stdout());
       }
       await pluginLog().host('error', { failureClass: failure.failureClass });
-      yield failedResult(failure, capture?.retain ? sessionId : undefined);
+      yield failedResult(failure, capture?.resumed ? sessionId : undefined);
       yield { type: 'settled' };
     } finally {
+      disarm();
       options.abortSignal?.removeEventListener('abort', onAbort);
       plan?.fuse?.dispose();
       if (proc) await proc.terminate();
-      if (capture && !capture.retain) rmSync(capture.directory, { recursive: true, force: true });
+      // A folder no conversation claimed cannot be resumed, and holds the seeded login.
+      if (capture && !capture.resumed) rmSync(capture.directory, { recursive: true, force: true });
     }
   }
 
@@ -435,15 +452,29 @@ function planTurn(
   config: AgyConfig,
   options: SendQueryOptions,
   env: Record<string, string>,
-  resuming: boolean,
   onBudget: (exceeded: BudgetExceeded) => void
 ): AgyTurnPlan {
   const sandbox = resolveSandbox(options.nodeConfig?.sandbox, env, {
     ...(config.supervisorBin ? { supervisorBin: config.supervisorBin } : {}),
   });
-  // A jailed conversation lives in its jailed HOME: never resume it unconfined.
-  if (sandbox.supervisor && resuming) sandbox.supervisor.failClosed = true;
   const budget = resolveBudget(sandbox.budget);
+  // Tool limits count the transcript's tool events: without them they would never trip.
+  if (budget?.enforcement === 'enforce' && config.transcriptToolEvents === false) {
+    const limit = (
+      [
+        'max_tool_calls',
+        'max_tool_result_bytes',
+        'max_single_tool_result_bytes',
+        'forbidden_path_globs',
+      ] as const
+    ).find(name => budget[name] !== undefined);
+    if (limit) {
+      throw misconfigured(
+        `sandbox.budget.${limit} cannot be enforced with assistants.agy.transcriptToolEvents: ` +
+          'false; turn tool events on, or set enforcement: report.'
+      );
+    }
+  }
   if (!sandbox.supervisor && !config.allowUnjailed) {
     throw misconfigured(
       'agy refuses to run unconfined: declare sandbox.os=bwrap with policy_path (and ' +
@@ -453,14 +484,15 @@ function planTurn(
   }
   let supervisor: AgyTurnPlan['supervisor'];
   if (sandbox.supervisor) {
-    const path = resolveSupervisorPath(sandbox.supervisor, env.PATH);
-    if (path) supervisor = { spec: sandbox.supervisor, path };
-    else if (!config.allowUnjailed) {
-      throw misconfigured(
-        `supervisor binary ${sandbox.supervisor.supervisorBin} is unavailable and ` +
-          'assistants.agy.allowUnjailed is not set; refusing to run unconfined'
-      );
-    }
+    // Once a node declares a jail it never runs unconfined, whatever fail_closed and
+    // allowUnjailed say: allowUnjailed is only for nodes that declare none.
+    const path = trustedSupervisorPath(
+      AGY_PROVIDER_ID,
+      sandbox.supervisor.supervisorBin,
+      config,
+      env.PATH
+    );
+    supervisor = { spec: sandbox.supervisor, path };
   }
   const binary = resolveAgyBinaryPath(config.agyBinaryPath, env).path;
   const model = options.model ?? config.model;
@@ -468,6 +500,15 @@ function planTurn(
     options.outputFormat?.type === 'json_schema'
       ? augmentPromptForJsonSchema(prompt, options.outputFormat.schema)
       : prompt;
+  // AGY takes the prompt as an argument only: its stdin input needs `--output-format
+  // stream-json`, a different output from the one read here.
+  const promptBytes = Buffer.byteLength(finalPrompt, 'utf8');
+  if (promptBytes > MAX_ARGUMENT_BYTES) {
+    throw misconfigured(
+      `the prompt is ${promptBytes} bytes; agy takes it as one argument, which Linux limits ` +
+        `to ${MAX_ARGUMENT_BYTES} bytes. Pass large inputs as files the step reads.`
+    );
+  }
   // Inside the OS jail AGY's own sandbox stays off unless the node asks for it explicitly.
   const cliSandbox = supervisor
     ? sandbox.cliSandbox === true
@@ -495,7 +536,6 @@ function openCapture(plan: AgyTurnPlan, cwd: string, resumeSessionId?: string): 
       directory,
       logFilePath: join(directory, `agy-${randomUUID()}.log`),
       resumed: true,
-      retain: true,
     };
   }
   const directory = createSessionFolder(AGY_PROVIDER_ID);
@@ -503,7 +543,6 @@ function openCapture(plan: AgyTurnPlan, cwd: string, resumeSessionId?: string): 
     directory,
     logFilePath: join(directory, 'agy.log'),
     resumed: false,
-    retain: plan.supervisor !== undefined,
   };
 }
 
@@ -578,27 +617,47 @@ function tokenSeedArgs(
 
 /**
  * Decide what a finished run means. Returns the reply text, or throws the classified
- * failure: auth, AGY's structured backend error, the content filter's refusal (transient,
- * so the engine retries the same iteration), a jail setup failure (misconfigured), a crash
- * (transient), or a model the run did not honour (misconfigured).
+ * failure: auth, AGY's structured backend error, the content filter's refusal, a denied
+ * file write (misconfigured), a jail setup failure (misconfigured), a supervisor status
+ * other than `ok` (unknown, so never retried), a crash (transient), or a model the run did
+ * not honour (misconfigured).
+ *
+ * The reply of a successful run is never searched for failure phrases: a reply that only
+ * explains "quota exceeded" is a good reply. stderr is always searched (AGY has reported a
+ * missing login with exit 0), and so is stdout when the run failed or replied nothing.
  */
 function classifyExit(
   plan: AgyTurnPlan,
   exit: { code: number | null; signal: NodeJS.Signals | null },
   rawStdout: string,
   rawStderr: string,
-  logText: string
+  logText: string,
+  deniedWrite: string | undefined
 ): string {
   const envelope = plan.supervisor ? parseSupervisorEnvelope(rawStdout) : undefined;
   const stdout = envelope ? envelope.stdout : rawStdout;
   const stderr = envelope ? `${envelope.stderr}\n${rawStderr}` : rawStderr;
-  const combined = `${stdout}\n${stderr}`;
+  const failed = exit.signal !== null || exit.code !== 0 || (envelope && envelope.status !== 'ok');
+  const combined = failed || stdout.trim() === '' ? `${stdout}\n${stderr}` : stderr;
   const authLine = agyAuthFailureLine(combined);
   if (authLine) throw new TurnFailure('auth', `${authLine.trim()}. ${AGY_AUTH_HINT}`);
   const backend = classifyAgyError(combined);
   if (backend) throw backend;
-  if (isAgyRefusal(stdout)) throw new TurnFailure('transient', `AGY refusal: ${stdout.trim()}`);
-  const failed = exit.signal !== null || exit.code !== 0 || (envelope && envelope.status !== 'ok');
+  // The content filter refuses the same content again, so it is not retried.
+  if (isAgyRefusal(stdout)) throw new TurnFailure('unknown', `AGY refusal: ${stdout.trim()}`);
+  if (
+    deniedWrite !== undefined &&
+    !plan.config.dangerouslySkipPermissions &&
+    !exit.signal &&
+    envelope?.status !== 'BUDGET_ABORT' &&
+    !(envelope && SUPERVISOR_SETUP_FAILURES.has(envelope.status))
+  ) {
+    throw misconfigured(
+      `AGY was not allowed to write a file (${previewText(deniedWrite, 300)}). Print mode ` +
+        'cannot ask for permission: set assistants.agy.dangerouslySkipPermissions: true for ' +
+        'a jailed node that writes files.'
+    );
+  }
   if (failed) {
     const detail = `stderr: ${previewText(stderr) || '(empty)'}; stdout: ${previewText(stdout) || '(empty)'}`;
     if (exit.signal)
@@ -613,8 +672,10 @@ function classifyExit(
       if (envelope.status === 'BUDGET_ABORT') {
         throw new TurnFailure('budget_exceeded', `supervisor reported BUDGET_ABORT. ${detail}`);
       }
+      // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+      // the same turn again.
       throw new TurnFailure(
-        'transient',
+        'unknown',
         `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
       );
     }
@@ -630,10 +691,6 @@ function classifyExit(
   }
   if (plan.model) assertModelPinHonoured(plan.model, logText);
   return stdout.trim();
-}
-
-function budgetFailure(exceeded: BudgetExceeded): TurnFailure {
-  return new TurnFailure('budget_exceeded', exceeded.evidence);
 }
 
 /**
@@ -697,27 +754,17 @@ function retainSession(
 }
 
 /** Best effort: token accounting must not fail a turn that already succeeded. */
-function readTokenTotals(captureRoot: string, conversationId: string): AgyTokenTotals | undefined {
+async function readTokenTotals(
+  captureRoot: string,
+  conversationId: string
+): Promise<AgyTokenTotals | undefined> {
   try {
-    return readAgyTokenTotals(
+    return await readAgyTokenTotals(
       agyConversationDatabasePath(jailedAppDataDir(captureRoot), conversationId),
       captureRoot
     );
   } catch (error) {
     pluginLog().warn('agy.token_usage_read_failed', { err: error });
-    return undefined;
-  }
-}
-
-/**
- * A file the CLI writes below the capture root (its log, its transcript), read without
- * following symlinks or blocking on a FIFO. Undefined when missing or refused.
- */
-function readIfExists(path: string, captureRoot: string): string | undefined {
-  try {
-    return readCapturedText(path, captureRoot);
-  } catch (error) {
-    pluginLog().warn('agy.capture_read_refused', { err: error });
     return undefined;
   }
 }

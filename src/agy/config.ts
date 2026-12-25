@@ -31,8 +31,18 @@ export const agyConfigSchema = z.strictObject({
   oauthTokenPath: z.string().min(1).optional(),
   /** Supervisor used when a node's `sandbox` names none. */
   supervisorBin: z.string().min(1).optional(),
+  /**
+   * Directories (absolute, `~` allowed) whose executables may supervise a jail, besides
+   * `supervisorBin`. A node naming any other supervisor is refused.
+   */
+  supervisorPaths: z.array(z.string().min(1)).optional(),
   /** Run without the OS jail when a node declares none. Off: such a node is refused. */
   allowUnjailed: z.boolean().optional(),
+  /**
+   * Longest one turn may run, in seconds (default 3600). Independent of the node's budget,
+   * `enforcement: report` included.
+   */
+  maxTurnSeconds: z.number().int().positive().max(2_000_000).optional(),
   /** The plugin's log file. Default `<sessions root>/agy/provider.log`. */
   logFile: z.string().min(1).optional(),
 });

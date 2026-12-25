@@ -54,7 +54,7 @@ function writeDatabase(name: string, blobs: (Uint8Array | string)[]): string {
 }
 
 describe('readAgyTokenTotals', () => {
-  test('sums new, cached and output tokens across steps', () => {
+  test('sums new, cached and output tokens across steps', async () => {
     const path = writeDatabase('sum.db', [
       step([
         [1, 1525],
@@ -69,7 +69,7 @@ describe('readAgyTokenTotals', () => {
         [5, 282988],
       ]),
     ]);
-    expect(readAgyTokenTotals(path)).toEqual({
+    expect(await readAgyTokenTotals(path)).toEqual({
       newInput: 17770,
       cachedInput: 282988,
       output: 543,
@@ -77,7 +77,7 @@ describe('readAgyTokenTotals', () => {
     });
   });
 
-  test('reads a usage message of 128 bytes or more (two-byte length)', () => {
+  test('reads a usage message of 128 bytes or more (two-byte length)', async () => {
     const usage = [
       ...usageBytes([
         [1, 1525],
@@ -89,7 +89,7 @@ describe('readAgyTokenTotals', () => {
     ];
     expect(usage.length).toBeGreaterThanOrEqual(128);
     const path = writeDatabase('long.db', [blob(usage)]);
-    expect(readAgyTokenTotals(path)).toEqual({
+    expect(await readAgyTokenTotals(path)).toEqual({
       newInput: 12981,
       cachedInput: 77,
       output: 423,
@@ -97,17 +97,22 @@ describe('readAgyTokenTotals', () => {
     });
   });
 
-  test('counts a step whose zero counts protobuf left out', () => {
+  test('counts a step whose zero counts protobuf left out', async () => {
     const path = writeDatabase('zero.db', [
       step([
         [1, 1],
         [2, 5],
       ]),
     ]);
-    expect(readAgyTokenTotals(path)).toEqual({ newInput: 5, cachedInput: 0, output: 0, steps: 1 });
+    expect(await readAgyTokenTotals(path)).toEqual({
+      newInput: 5,
+      cachedInput: 0,
+      output: 0,
+      steps: 1,
+    });
   });
 
-  test('skips malformed, truncated and unrelated rows without throwing', () => {
+  test('skips malformed, truncated and unrelated rows without throwing', async () => {
     const whole = step([
       [2, 5],
       [3, 6],
@@ -138,14 +143,41 @@ describe('readAgyTokenTotals', () => {
       blob([0x10, 0x05, 0x4b]),
       blob([0x10, 0x05, 0x00, 0x01]),
     ]);
-    expect(readAgyTokenTotals(path)).toEqual({ newInput: 0, cachedInput: 0, output: 0, steps: 0 });
+    expect(await readAgyTokenTotals(path)).toEqual({
+      newInput: 0,
+      cachedInput: 0,
+      output: 0,
+      steps: 0,
+    });
   });
 
-  test('returns undefined when the conversation has no database', () => {
-    expect(readAgyTokenTotals(join(tmpRoot, 'missing.db'))).toBeUndefined();
+  test.each([
+    ['a view', "CREATE VIEW gen_metadata AS SELECT 1 AS idx, x'00' AS data"],
+    ['a virtual table', 'CREATE VIRTUAL TABLE gen_metadata USING fts5(data, idx)'],
+  ])('refuses %s in place of the table', async (_, schema) => {
+    const path = join(tmpRoot, `schema-${_.replaceAll(' ', '-')}.db`);
+    const database = new Database(path, { create: true });
+    database.run(schema);
+    database.close();
+    await expect(readAgyTokenTotals(path)).rejects.toThrow(/not a plain table/);
   });
 
-  test('locates the conversation database below the app data directory', () => {
+  test('refuses a table with more rows than a conversation has', async () => {
+    const path = writeDatabase('rows.db', []);
+    const database = new Database(path);
+    database.run(
+      'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 100001) ' +
+        "INSERT INTO gen_metadata SELECT x, x'00' FROM c"
+    );
+    database.close();
+    await expect(readAgyTokenTotals(path)).rejects.toThrow(/too many rows/);
+  });
+
+  test('returns undefined when the conversation has no database', async () => {
+    expect(await readAgyTokenTotals(join(tmpRoot, 'missing.db'))).toBeUndefined();
+  });
+
+  test('locates the conversation database below the app data directory', async () => {
     expect(agyConversationDatabasePath('/h/.gemini/antigravity-cli', 'abc')).toBe(
       '/h/.gemini/antigravity-cli/conversations/abc.db'
     );
@@ -153,13 +185,13 @@ describe('readAgyTokenTotals', () => {
 });
 
 describe('agyTurnTokenUsage', () => {
-  test('reports the whole conversation for a first turn', () => {
+  test('reports the whole conversation for a first turn', async () => {
     expect(
       agyTurnTokenUsage({ newInput: 30, cachedInput: 18, output: 8, steps: 2 }, undefined)
     ).toEqual({ input: 48, output: 8, total: 56 });
   });
 
-  test('reports only the new steps of a resumed turn', () => {
+  test('reports only the new steps of a resumed turn', async () => {
     expect(
       agyTurnTokenUsage(
         { newInput: 34, cachedInput: 118, output: 10, steps: 3 },
@@ -177,7 +209,7 @@ describe('readAgyTokenTotals on a jailed capture root', () => {
     [5, 30],
   ]);
 
-  test('reads a snapshot that includes the uncheckpointed write-ahead log', () => {
+  test('reads a snapshot that includes the uncheckpointed write-ahead log', async () => {
     const root = join(tmpRoot, 'capture-wal');
     mkdirSync(root);
     const path = join(root, 'conversation.db');
@@ -187,7 +219,7 @@ describe('readAgyTokenTotals on a jailed capture root', () => {
     writer.run('CREATE TABLE gen_metadata (idx INTEGER, data BLOB)');
     writer.run('INSERT INTO gen_metadata VALUES (?, ?)', [0, usage]);
     // Still open: the rows live only in conversation.db-wal.
-    expect(readAgyTokenTotals(path, root)).toEqual({
+    expect(await readAgyTokenTotals(path, root)).toEqual({
       newInput: 100,
       cachedInput: 30,
       output: 20,
@@ -196,14 +228,16 @@ describe('readAgyTokenTotals on a jailed capture root', () => {
     writer.close();
   });
 
-  test('refuses a database symlinked out of the capture root, or a FIFO', () => {
+  test('refuses a database symlinked out of the capture root, or a FIFO', async () => {
     const root = join(tmpRoot, 'capture-hostile');
     mkdirSync(root);
     const hostDatabase = writeDatabase('host.db', [usage]);
     symlinkSync(hostDatabase, join(root, 'link.db'));
-    expect(() => readAgyTokenTotals(join(root, 'link.db'), root)).toThrow(/symlink/);
+    await expect(readAgyTokenTotals(join(root, 'link.db'), root)).rejects.toThrow(/symlink/);
     expect(spawnSync('mkfifo', [join(root, 'fifo.db')]).status).toBe(0);
-    expect(() => readAgyTokenTotals(join(root, 'fifo.db'), root)).toThrow(/not a regular file/);
-    expect(readAgyTokenTotals(join(root, 'missing.db'), root)).toBeUndefined();
+    await expect(readAgyTokenTotals(join(root, 'fifo.db'), root)).rejects.toThrow(
+      /not a regular file/
+    );
+    expect(await readAgyTokenTotals(join(root, 'missing.db'), root)).toBeUndefined();
   });
 });

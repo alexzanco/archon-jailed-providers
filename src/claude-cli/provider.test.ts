@@ -156,7 +156,7 @@ function jailed(
 ): SendQueryOptions {
   return {
     model: 'claude-opus-5-5',
-    assistantConfig: { claudeBinaryPath: claude },
+    assistantConfig: { auth: 'subscription', supervisorPaths: [tmpRoot], claudeBinaryPath: claude },
     nodeConfig: {
       sandbox: { os: 'bwrap', policy_path: policy(), supervisor_bin: supervisor, ...sandbox },
       effort: 'high',
@@ -167,7 +167,12 @@ function jailed(
 function unjailed(claude: string, extra: Partial<SendQueryOptions> = {}): SendQueryOptions {
   return {
     model: 'claude-opus-5-5',
-    assistantConfig: { allowUnjailed: true, claudeBinaryPath: claude },
+    assistantConfig: {
+      auth: 'subscription',
+      allowUnjailed: true,
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+    },
     ...extra,
   };
 }
@@ -202,7 +207,9 @@ describe('ClaudeCliProvider: configuration', () => {
     const chunks = await collect(
       new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, {
         assistantConfig: {
+          auth: 'subscription',
           allowUnjailed: true,
+          supervisorPaths: [tmpRoot],
           claudeBinaryPath: claude,
           oauthTokenPath: join(tmpRoot, 'missing-token'),
         },
@@ -352,7 +359,12 @@ describe('ClaudeCliProvider: jailed turns', () => {
       'misconfigured'
     );
     const lenient = jailed(missing, claude, { fail_closed: false });
-    lenient.assistantConfig = { claudeBinaryPath: claude, allowUnjailed: true };
+    lenient.assistantConfig = {
+      auth: 'subscription',
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+      allowUnjailed: true,
+    };
     const chunks = await collect(provider.sendQuery('hi', tmpRoot, undefined, lenient));
     expect(expectFailure(chunks, 'misconfigured').evidence).toMatch(
       /supervisor binary .* is unavailable/
@@ -365,11 +377,11 @@ describe('ClaudeCliProvider: jailed turns', () => {
     const transcript = [
       JSON.stringify({
         type: 'assistant',
-        message: { content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { path: 'x' } }] },
+        message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { path: 'x' } }] },
       }),
       JSON.stringify({
         type: 'user',
-        message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] },
       }),
       JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }),
     ].join('\n');
@@ -403,8 +415,9 @@ describe('ClaudeCliProvider: jailed turns', () => {
     const copied = join(artifacts, 'provider-sessions', session, `${session}.jsonl`);
     expect(readFileSync(copied, 'utf8')).toBe(`${transcript}\n`);
     // Only the transcript leaves the jailed HOME.
-    expect(readdirSync(join(artifacts, 'provider-sessions', session))).toEqual([
+    expect(readdirSync(join(artifacts, 'provider-sessions', session)).sort()).toEqual([
       `${session}.jsonl`,
+      'supervisor.json',
     ]);
   });
 
@@ -680,7 +693,11 @@ describe('ClaudeCliProvider: credentials', () => {
   test('checkCredential reports usable, not_connected and unusable without spending', async () => {
     const provider = new ClaudeCliProvider();
     const claude = fakeClaude('claude-cred');
-    const config = { claudeBinaryPath: claude };
+    const config = {
+      auth: 'subscription' as const,
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+    };
     expect(
       await provider.checkCredential({
         assistantConfig: config,
@@ -703,7 +720,7 @@ describe('ClaudeCliProvider: credentials', () => {
     ).toMatchObject({ state: 'unusable' });
     expect(
       await provider.checkCredential({
-        assistantConfig: { claudeBinaryPath: join(tmpRoot, 'nope') },
+        assistantConfig: { supervisorPaths: [tmpRoot], claudeBinaryPath: join(tmpRoot, 'nope') },
         env: {},
       })
     ).toMatchObject({ state: 'check_failed' });
@@ -732,7 +749,12 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const supervisor = fakeSupervisor('supervisor-relay-key');
     const path = keyFile();
     const options = jailed(supervisor, claude);
-    options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath: path };
+    options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+      auth: 'api-key',
+      apiKeyPath: path,
+    };
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 
     const chunks = await collect(
@@ -757,7 +779,12 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const supervisor = fakeSupervisor('supervisor-relay-nokey');
     for (const apiKeyPath of [join(tmpRoot, 'absent-key'), keyFile(0o644)]) {
       const options = jailed(supervisor, claude);
-      options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath };
+      options.assistantConfig = {
+        supervisorPaths: [tmpRoot],
+        claudeBinaryPath: claude,
+        auth: 'api-key',
+        apiKeyPath,
+      };
       const chunks = await collect(
         new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
       );
@@ -772,6 +799,7 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const path = tokenFile();
     const options = jailed(supervisor, claude);
     options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
       claudeBinaryPath: claude,
       auth: 'subscription-relay',
       oauthTokenPath: path,
@@ -787,7 +815,11 @@ describe('ClaudeCliProvider: credential relay modes', () => {
   test('subscription-relay refuses a token that only lives in the environment', async () => {
     const claude = fakeClaude('claude-relay-envtoken');
     const options = jailed(fakeSupervisor('supervisor-relay-envtoken'), claude);
-    options.assistantConfig = { claudeBinaryPath: claude, auth: 'subscription-relay' };
+    options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+      auth: 'subscription-relay',
+    };
     // CLAUDE_CODE_OAUTH_TOKEN is set by beforeEach: the supervisor could not read it.
     const chunks = await collect(
       new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
@@ -795,17 +827,37 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     expect(expectFailure(chunks, 'auth').evidence).toMatch(/needs the setup token in a file/);
   });
 
-  test('the default stays the original pass-through and sends no --credential', async () => {
-    const claude = fakeClaude('claude-relay-default');
-    const supervisor = fakeSupervisor('supervisor-relay-default');
+  test('subscription: the token is passed by name and nothing is relayed', async () => {
+    const claude = fakeClaude('claude-relay-pass');
+    const supervisor = fakeSupervisor('supervisor-relay-pass');
     resultOf(
       await collect(
         new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, jailed(supervisor, claude))
       )
     );
-    const args = lines('supervisor-relay-default.args');
+    const args = lines('supervisor-relay-pass.args');
     expect(args).not.toContain('--credential');
     expect(passed(args)).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+  });
+
+  test('auth has no default: without it the turn is misconfigured and names the choices', async () => {
+    const claude = fakeClaude('claude-no-auth');
+    const provider = new ClaudeCliProvider();
+    const options = jailed(fakeSupervisor('supervisor-no-auth'), claude);
+    options.assistantConfig = { supervisorPaths: [tmpRoot], claudeBinaryPath: claude };
+    const { evidence } = expectFailure(
+      await collect(provider.sendQuery('go', tmpRoot, undefined, options)),
+      'misconfigured'
+    );
+    for (const word of ['api-key', 'subscription-relay', 'subscription', 'can read']) {
+      expect(evidence).toContain(word);
+    }
+    expect(existsSync(join(tmpRoot, 'claude-no-auth.args'))).toBe(false);
+    expect(
+      await provider.checkCredential({ assistantConfig: options.assistantConfig, env: {} })
+    ).toMatchObject({ state: 'check_failed', evidence: expect.stringContaining('api-key') });
+    const { checks } = await provider.diagnose({ assistantConfig: options.assistantConfig });
+    expect(checks.find(check => check.id === 'auth')?.status).toBe('fail');
   });
 
   test('allowUnjailed api-key hands the key to the CLI directly (documented as unprotected)', async () => {
@@ -813,6 +865,7 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const options = unjailed(claude);
     options.assistantConfig = {
       allowUnjailed: true,
+      supervisorPaths: [tmpRoot],
       claudeBinaryPath: claude,
       auth: 'api-key',
       apiKeyPath: keyFile(),
@@ -829,11 +882,175 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const claude = fakeClaude('claude-relay-check');
     const check = (apiKeyPath: string) =>
       provider.checkCredential({
-        assistantConfig: { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          claudeBinaryPath: claude,
+          auth: 'api-key',
+          apiKeyPath,
+        },
         env: {},
       });
     expect((await check(keyFile())).state).toBe('usable');
     expect((await check(join(tmpRoot, 'absent-key'))).state).toBe('not_connected');
     expect((await check(keyFile(0o644))).state).toBe('unusable');
   });
+});
+
+describe('ClaudeCliProvider: keeping good turns, naming bad ones', () => {
+  const run = (claude: string, model: string) =>
+    collect(
+      new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, unjailed(claude, { model }))
+    );
+
+  test.each([
+    ['sonnet', 'claude-sonnet-5-6'],
+    ['opus', 'claude-opus-5-5'],
+    ['haiku', 'claude-haiku-4-5-20251001'],
+    ['haiku', 'claude-3-5-haiku-20241022'],
+    ['sonnet[1m]', 'claude-sonnet-5-6[1m]'],
+    ['sonnet[1m]', 'claude-sonnet-5-6'],
+    ['claude-opus-5-5[1m]', 'claude-opus-5-5'],
+    ['opusplan', 'claude-sonnet-5-6'],
+    ['default', 'claude-opus-5-5'],
+  ])('accepts %s when %s ran', async (requested, ran) => {
+    const claude = fakeClaude('claude-alias', streamJson('__SESSION__', { model: ran }));
+    expect(resultOf(await run(claude, requested)).isError).toBeUndefined();
+  });
+
+  test.each([
+    ['sonnet', 'claude-haiku-4-5'],
+    ['opus[1m]', 'claude-sonnet-5-6'],
+    ['claude-opus-5-5[1m]', 'claude-opus-4-1'],
+  ])('refuses %s when %s ran', async (requested, ran) => {
+    const claude = fakeClaude('claude-wrong-family', streamJson('__SESSION__', { model: ran }));
+    expectFailure(await run(claude, requested), 'misconfigured');
+  });
+
+  test.each(['AUTHOR_EXIT_NONZERO', 'AUTHOR_TURN_EXIT_STALLED'])(
+    'supervisor status %s fails a turn that has a result, and is not retried',
+    async status => {
+      const claude = fakeClaude('claude-nonzero');
+      const chunks = await collect(
+        new ClaudeCliProvider().sendQuery(
+          'hi',
+          tmpRoot,
+          undefined,
+          jailed(fakeSupervisor(`sup-${status}`, status), claude)
+        )
+      );
+      expect(expectFailure(chunks, 'unknown').evidence).toContain(status);
+    }
+  );
+});
+
+describe('ClaudeCliProvider: budgets hold', () => {
+  const callLine = (id: string): string =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: id } }] },
+    });
+  const calls = (prefix: string, count: number): string =>
+    Array.from({ length: count }, (_, index) => callLine(`${prefix}${index}`)).join('\n');
+
+  /** A jailed CLI that writes `main` and `subagent` transcripts and prints `final`. */
+  function transcribingClaude(
+    name: string,
+    parts: { main?: string; subagent?: string; final?: string; sleep?: number }
+  ): string {
+    for (const part of ['main', 'subagent'] as const) {
+      writeFileSync(join(tmpRoot, `${name}.${part}`), parts[part] ? `${parts[part]}\n` : '');
+    }
+    writeFileSync(join(tmpRoot, `${name}.final`), `${parts.final ?? streamJson('__SESSION__')}\n`);
+    return exe(
+      name,
+      '#!/bin/sh\n' +
+        'session=""\n' +
+        'while [ "$#" -gt 0 ]; do\n' +
+        '  case "$1" in --session-id|--resume) shift; session="$1" ;; esac\n' +
+        '  shift\n' +
+        'done\n' +
+        'dir="$HOME/.claude/projects/-repo"\n' +
+        'mkdir -p "$dir/$session/subagents"\n' +
+        `cat "${tmpRoot}/${name}.main" >> "$dir/$session.jsonl"\n` +
+        `cat "${tmpRoot}/${name}.subagent" >> "$dir/$session/subagents/agent-1.jsonl"\n` +
+        `sleep ${parts.sleep ?? 0}\n` +
+        `sed "s/__SESSION__/$session/g" "${tmpRoot}/${name}.final"\n`
+    );
+  }
+
+  const run = (claude: string, sandbox: Record<string, unknown>) =>
+    collect(
+      new ClaudeCliProvider().sendQuery(
+        'hi',
+        tmpRoot,
+        undefined,
+        jailed(exe('sup-budgets', HOME_SUPERVISOR), claude, sandbox)
+      )
+    );
+  const limit = (count: number) => ({ budget: { max_tool_calls: count } });
+
+  test('counts the tool calls of subagents', async () => {
+    const claude = transcribingClaude('claude-subagent', {
+      main: callLine('main'),
+      subagent: calls('sub', 50),
+      sleep: 30,
+    });
+    const failure = expectFailure(await run(claude, limit(3)), 'budget_exceeded');
+    expect(failure.evidence).toMatch(/max_tool_calls/);
+  }, 20_000);
+
+  test('counts tool calls first seen in the final stream', async () => {
+    const claude = transcribingClaude('claude-final-calls', {
+      main: callLine('tu1'),
+      final: `${calls('late', 5)}\n${streamJson('__SESSION__')}`,
+    });
+    expectFailure(await run(claude, limit(3)), 'budget_exceeded');
+    const within = await run(claude, limit(6));
+    expect(within.filter(chunk => chunk.type === 'tool_call')).toHaveLength(6);
+    expect(resultOf(within).isError).toBeUndefined();
+  });
+
+  test('enforces the budget when the final stream is the only record', async () => {
+    const claude = fakeClaude('claude-replay-budget');
+    expectFailure(await run(claude, limit(0)), 'budget_exceeded');
+  });
+
+  test('maxTurnSeconds ends a turn that never ends, whatever the budget says', async () => {
+    const claude = exe('claude-hangs', '#!/bin/sh\nexec sleep 30\n');
+    const started = Date.now();
+    const chunks = await collect(
+      new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, {
+        assistantConfig: {
+          auth: 'subscription',
+          allowUnjailed: true,
+          supervisorPaths: [tmpRoot],
+          claudeBinaryPath: claude,
+          maxTurnSeconds: 1,
+        },
+      })
+    );
+    expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+});
+
+describe('ClaudeCliProvider: record of the confinement', () => {
+  test.each(['ok', 'BROKER_FAILED'])(
+    'records the supervisor status %s beside the transcript, without stdout',
+    async status => {
+      const artifacts = join(tmpRoot, `record-${status}`);
+      const options = jailed(
+        fakeSupervisor(`sup-record-${status}`, status),
+        fakeClaude('claude-record')
+      );
+      options.env = { ARTIFACTS_DIR: artifacts };
+      await collect(new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, options));
+      const [session] = readdirSync(join(artifacts, 'provider-sessions'));
+      const record = readFileSync(
+        join(artifacts, 'provider-sessions', session as string, 'supervisor.json'),
+        'utf8'
+      );
+      expect(JSON.parse(record)).toEqual({ status, returncode: 0, stderr: '' });
+    }
+  );
 });

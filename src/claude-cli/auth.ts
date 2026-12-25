@@ -1,13 +1,13 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { userHome } from '../jail/home';
 import { expandTilde } from '../jail/os-jail';
 
 /**
  * Authentication for the jailed `claude -p`. `assistants.claude-cli.auth` picks one of three
- * modes (see {@link AuthMode}):
+ * modes (see {@link AuthMode}); there is no default, the choice is the operator's:
  *
- * - `subscription` (default, the original behaviour): a long-lived `claude setup-token` token
+ * - `subscription`: a long-lived `claude setup-token` token
  *   handed into the jail by name (`--pass-env CLAUDE_CODE_OAUTH_TOKEN`). The jailed CLI holds
  *   the real token, so a prompt-injected step can read and exfiltrate it. Never the host's own
  *   rotating login (a jailed copy of it could log the host session out). `ANTHROPIC_API_KEY`
@@ -30,6 +30,15 @@ const DEFAULT_TOKEN_FILE = '.config/claude/oauth-token';
 
 export const AUTH_MODES = ['subscription', 'api-key', 'subscription-relay'] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
+
+export const AUTH_CHOICE_HINT =
+  'assistants.claude-cli.auth is not set and has no default. Choose one: ' +
+  '`api-key` (recommended): your API key stays on the host and the supervisor relays it; the ' +
+  'jail holds no real credential, though a running step can spend quota through the relay. ' +
+  '`subscription-relay`: the same relay for your `claude setup-token` token; read the README ' +
+  "note on Anthropic's terms first. " +
+  '`subscription`: the setup token is put into the jail, where a step can read it and send ' +
+  'it wherever the jail can connect.';
 
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 const API_KEY_FILE_ENV = 'ZAI_CORE_ANTHROPIC_API_KEY_FILE';
@@ -67,8 +76,7 @@ const STRIPPED_ENV = [
 ];
 
 export type FileSource =
-  | { kind: 'file'; path: string }
-  | { kind: 'missing'; path: string; problem?: string };
+  { kind: 'file'; path: string } | { kind: 'missing'; path: string; problem?: string };
 
 export type TokenSource =
   | { kind: 'env' }
@@ -85,7 +93,7 @@ export function locateClaudeSetupToken(
     ? expandTilde(configuredPath)
     : env[TOKEN_FILE_ENV] ||
       env[LEGACY_TOKEN_FILE_ENV] ||
-      join(env.HOME || homedir(), DEFAULT_TOKEN_FILE);
+      join(env.HOME || userHome(), DEFAULT_TOKEN_FILE);
   return checkPrivateFile(path);
 }
 
@@ -116,7 +124,7 @@ export function locateApiKeyFile(
   if (configuredPath) return checkPrivateFile(expandTilde(configuredPath));
   const fromEnv = env[API_KEY_FILE_ENV] || env[LEGACY_API_KEY_FILE_ENV];
   if (fromEnv) return checkPrivateFile(fromEnv);
-  const home = env.HOME || homedir();
+  const home = env.HOME || userHome();
   const current = checkPrivateFile(join(home, DEFAULT_API_KEY_FILE));
   if (current.kind === 'missing' && current.problem === undefined) {
     const legacy = checkPrivateFile(join(home, LEGACY_API_KEY_FILE));

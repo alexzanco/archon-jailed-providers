@@ -1,6 +1,7 @@
-import { readCapturedText } from '../jail/capture-fs';
-import { homedir } from 'node:os';
+import { readCapturedHead, readCapturedText } from '../jail/capture-fs';
+import { CapturedFollower } from '../jail/follow';
 import { join, relative, resolve } from 'node:path';
+import { userHome } from '../jail/home';
 
 /**
  * AGY in print mode reports nothing on stdout until it exits. Its live view is the private
@@ -12,12 +13,15 @@ import { join, relative, resolve } from 'node:path';
 export type AgyEvent =
   | { kind: 'session'; conversationId: string }
   | { kind: 'call'; id: string; name: string; input?: Record<string, unknown> }
-  | { kind: 'result'; id?: string; name: string; output: string };
+  | { kind: 'result'; id?: string; name: string; output: string }
+  /** A file write ended: `denied` says why it was not allowed, undefined that it was done. */
+  | { kind: 'write'; denied?: string };
 
 interface AgyTranscriptStep {
   step_index?: unknown;
   type?: unknown;
   content?: unknown;
+  status?: unknown;
   tool_calls?: unknown;
 }
 
@@ -30,9 +34,13 @@ const CONVERSATION_ID_PATTERN =
   /(?:Print mode: conversation=|Created conversation )([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 const APP_DATA_DIR_PATTERN = /CLI app data directory: (.+)$/m;
 const TAIL_POLL_INTERVAL_MS = 250;
+/** Most a poll reads of the transcript, and the most read after the CLI exited. */
+const POLL_BYTES = 4 * 1024 * 1024;
+const FINAL_BYTES = 64 * 1024 * 1024;
+const LOG_HEAD_BYTES = 8 * 1024 * 1024;
 
 function fallbackAppDataDir(): string {
-  return join(homedir(), '.gemini', 'antigravity-cli');
+  return join(userHome(), '.gemini', 'antigravity-cli');
 }
 
 /**
@@ -50,7 +58,8 @@ export async function* tailAgyTranscript(input: {
 }): AsyncGenerator<AgyEvent> {
   const parser = new AgyTranscriptParser();
   let location: TranscriptLocation | undefined;
-  let offset = input.initialOffset ?? 0;
+  let follower: CapturedFollower | undefined;
+  let finalBytes = 0;
   let done = false;
   input.done.then(
     () => {
@@ -64,21 +73,30 @@ export async function* tailAgyTranscript(input: {
   for (;;) {
     const finished = done;
     if (!location) {
-      const logText = readTextIfExists(input.logFilePath, input.captureRoot);
+      const logText = readAgyLog(input.logFilePath, input.captureRoot);
       if (logText) {
         location = resolveTranscriptLocation(logText, input.captureRoot);
-        if (location) yield { kind: 'session', conversationId: location.conversationId };
+        if (location) {
+          follower = new CapturedFollower(input.captureRoot, [
+            [location.transcriptPath, input.initialOffset ?? 0],
+          ]);
+          yield { kind: 'session', conversationId: location.conversationId };
+        }
       }
     }
-    if (location && input.toolEvents) {
-      const next = readNewText(location.transcriptPath, offset, input.captureRoot);
-      if (next) {
-        offset = next.offset;
-        yield* parser.parseText(next.text);
+    let progressed = 0;
+    if (location?.transcriptPath && follower) {
+      const read = await readLines(follower, location.transcriptPath, finished);
+      progressed = read.bytes;
+      // Write outcomes are read even with tool events off: they decide the turn.
+      for (const event of parser.parseText(read.lines.map(line => `${line}\n`).join(''))) {
+        if (input.toolEvents || event.kind === 'write') yield event;
       }
     }
-    if (finished) return;
-    await sleep(TAIL_POLL_INTERVAL_MS);
+    if (finished) {
+      finalBytes += progressed;
+      if (progressed === 0 || finalBytes >= FINAL_BYTES) return;
+    } else await sleep(TAIL_POLL_INTERVAL_MS);
   }
 }
 
@@ -120,12 +138,15 @@ export class AgyTranscriptParser {
       const output = parseToolResult(step);
       if (output === undefined) continue;
       const matching = this.pending.shift();
+      const name = matching?.name ?? readableToolName(step.type);
       events.push({
         kind: 'result',
         ...(matching ? { id: matching.id } : {}),
-        name: matching?.name ?? readableToolName(step.type),
+        name,
         output,
       });
+      const write = writeOutcome(step, name, output);
+      if (write) events.push(write);
     }
     return events;
   }
@@ -185,14 +206,32 @@ function readTextIfExists(path: string, captureRoot?: string): string | undefine
   }
 }
 
-function readNewText(
+/** The next lines of the transcript; missing or refused reads as nothing. */
+async function readLines(
+  follower: CapturedFollower,
   path: string,
-  offset: number,
-  captureRoot?: string
-): { text: string; offset: number } | undefined {
-  const text = readTextIfExists(path, captureRoot);
-  if (text === undefined || text.length <= offset) return undefined;
-  return { text: text.slice(offset), offset: text.length };
+  final: boolean
+): Promise<{ lines: string[]; bytes: number }> {
+  try {
+    return await follower.read(path, POLL_BYTES, final);
+  } catch {
+    return { lines: [], bytes: 0 };
+  }
+}
+
+/**
+ * AGY's log file: the whole of it, or its first {@link LOG_HEAD_BYTES} for a jailed run,
+ * whose step could grow it without bound. AGY names the conversation, the app data
+ * directory and the model at the start. Throws as `openCapturedFile` does.
+ */
+export function readAgyLog(path: string, captureRoot?: string): string | undefined {
+  try {
+    return captureRoot === undefined
+      ? readCapturedText(path)
+      : readCapturedHead(path, captureRoot, LOG_HEAD_BYTES);
+  } catch {
+    return undefined;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -228,6 +267,30 @@ function parseToolCalls(
 function parseToolResult(step: AgyTranscriptStep): string | undefined {
   if (typeof step.type !== 'string' || !isToolResultStepType(step.type)) return undefined;
   return typeof step.content === 'string' ? step.content : '';
+}
+
+/** File-writing tools, by their readable names (`write_file` is `Write File`). */
+const WRITE_TOOL = /write|replace|edit/i;
+const DENIED_WRITE =
+  /(?:permission check failed for|user denied permission for) \w*(?:write|replace|edit)/i;
+
+/**
+ * How a file write ended. Print mode cannot ask for permission, so AGY records a refused
+ * write as an error naming the permission check, or as a canceled step.
+ */
+function writeOutcome(
+  step: AgyTranscriptStep,
+  name: string,
+  output: string
+): { kind: 'write'; denied?: string } | undefined {
+  const refused = step.status === 'ERROR' && DENIED_WRITE.test(output);
+  if (!refused && !WRITE_TOOL.test(name)) return undefined;
+  if (refused) {
+    const line = output.split('\n').find(entry => DENIED_WRITE.test(entry));
+    return { kind: 'write', denied: line?.trim() ?? name };
+  }
+  if (step.status === 'CANCELED') return { kind: 'write', denied: `${name} was canceled` };
+  return step.status === 'DONE' ? { kind: 'write' } : undefined;
 }
 
 function isToolResultStepType(type: string): boolean {

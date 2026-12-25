@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { TurnFailure } from '../jail/failure';
-import { type BudgetExceeded, BudgetFuse, budgetSchema, globToRegExp } from './budget-fuse';
+import { type BudgetExceeded, BudgetFuse, budgetSchema, globMatcher } from './budget-fuse';
 import { resolveBudget } from './resolve';
 
 describe('BudgetFuse', () => {
@@ -124,13 +124,55 @@ describe('budgetSchema', () => {
   });
 });
 
-describe('globToRegExp', () => {
+describe('forbidden_path_globs matching', () => {
+  test('stays linear on a long tool result without spaces or quotes (REV2-R6-006)', () => {
+    const fuse = new BudgetFuse(
+      budgetSchema.parse({ forbidden_path_globs: ['**/secret/**'] }),
+      () => {}
+    );
+    const output = `${'A'.repeat(1_000_000)}/secret`;
+    const started = performance.now();
+    expect(fuse.observeToolResult(output)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(500);
+  }, 30_000);
+});
+
+describe('globMatcher', () => {
   test('keeps the fork translation', () => {
-    expect(globToRegExp('**/secret/**').source).toBe('.[^\\s"\']*\\/secret\\/.[^\\s"\']*');
-    expect(globToRegExp('**/secret/**').test('{"path":"/tmp/secret/a"}')).toBe(true);
-    expect(globToRegExp('/etc/*.key').test('/etc/x.key')).toBe(true);
-    expect(globToRegExp('/etc/?').test('/etc/a')).toBe(true);
-    expect(globToRegExp('/etc/*.key').test('/etc/x y.key')).toBe(false);
+    expect(globMatcher('**/secret/**')('{"path":"/tmp/secret/a"}')).toBe(true);
+    expect(globMatcher('/etc/*.key')('/etc/x.key')).toBe(true);
+    expect(globMatcher('/etc/?')('/etc/a')).toBe(true);
+    expect(globMatcher('/etc/*.key')('/etc/x y.key')).toBe(false);
+  });
+
+  test('agrees with the regular expression it replaced', () => {
+    // The former translation: `**` became `.*`, which the `*` step then rewrote.
+    const old = (pattern: string): RegExp =>
+      new RegExp(
+        pattern
+          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*\*/g, '.*')
+          .replace(/\*/g, '[^\\s"\']*')
+          .replace(/\?/g, '.')
+      );
+    const alphabet = ['a', 'b', '/', '.', ' ', '"', '\n', '\u00a0', 'é'];
+    const parts = ['a', 'b', '/', '.', '*', '**', '?'];
+    let seed = 1;
+    const random = (n: number): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const build = (from: string[], length: number): string =>
+      Array.from({ length }, () => from[random(from.length)]).join('');
+    for (let round = 0; round < 5000; round += 1) {
+      const pattern = build(parts, 1 + random(5));
+      const value = build(alphabet, random(12));
+      expect([pattern, value, globMatcher(pattern)(value)]).toEqual([
+        pattern,
+        value,
+        old(pattern).test(value),
+      ]);
+    }
   });
 });
 

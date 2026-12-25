@@ -5,6 +5,10 @@
   "description": "Archon provider plugins (agy, claude-cli) that run a vendor CLI inside an external bwrap supervisor.",
   "license": "MIT",
   "type": "module",
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.5"
+  },
   "scripts": {
     "test": "bun test ./src ./test",
     "test:unit": "bun test ./src",
@@ -21,7 +25,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.11",
     "@types/bun": "1.5.0",
     "typescript": "5.9.3"
   }

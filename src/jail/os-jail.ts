@@ -5,24 +5,26 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   type Stats,
   statSync,
   utimesSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { sessionPreview } from '@archon/provider-contract';
 import { writePrivateFile } from './capture-fs';
 import { misconfigured } from './failure';
+import { userHome } from './home';
 import { pluginLog } from './log';
 
 /**
  * OS-jail support shared by the plugins that run a CLI inside an external supervisor
  * (`agy`, `claude-cli`). A node opts in with
  *
- *   sandbox: { os: bwrap, policy_path, supervisor_bin, fail_closed }
+ *   sandbox: { os: bwrap, policy_path, supervisor_bin }
  *
  * (parsed by `./sandbox.ts`).
  *
@@ -51,6 +53,8 @@ import { pluginLog } from './log';
  *       `author-home/<dest>` before starting the CLI.
  *     `--pass-env <NAME>` (claude-cli): forward host env var `NAME` into the jail by name.
  *       Nothing else from the plugin's environment is implied.
+ *     `--stdin-file <path>` (claude-cli, a prompt over 100 KiB): give host file `<path>` to
+ *       the CLI as stdin. `run --help` must name the option, or such a prompt is refused.
  * - Everything after `--` is the CLI command, run unchanged.
  * - The supervisor must stay in the plugin's process group (no `setsid`): the Archon host
  *   SIGKILLs the plugin's whole group after a turn settles, and a cancelled turn's
@@ -89,14 +93,12 @@ export interface SupervisorSpec {
   policyPath: string;
   /** An explicit path or a bare command name looked up on PATH. */
   supervisorBin: string;
-  /** Refuse to run when the supervisor cannot be resolved (default true). */
-  failClosed: boolean;
 }
 
 /** `~` or `~/...` to the user's home. */
 export function expandTilde(path: string): string {
-  if (path === '~') return homedir();
-  if (path.startsWith('~/')) return join(homedir(), path.slice(2));
+  if (path === '~') return userHome();
+  if (path.startsWith('~/')) return join(userHome(), path.slice(2));
   return path;
 }
 
@@ -120,24 +122,70 @@ export function resolveExecutable(
   return undefined;
 }
 
+/** The operator's say on which supervisors may build a jail (`assistants.<id>`). */
+export interface SupervisorTrust {
+  supervisorPaths?: string[];
+  supervisorBin?: string;
+}
+
 /**
- * Resolve the supervisor binary for a spec. When it cannot be found and the spec is
- * fail-closed, fail `misconfigured`: a fail_closed node must never silently run
- * unconfined. Otherwise return undefined and let the caller decide whether an unconfined
- * run is permitted.
+ * The supervisor to run for a jail, fully resolved, or a `misconfigured` failure.
+ *
+ * A node's YAML names its supervisor, and whatever that binary does is the confinement. So
+ * the binary must be one the operator trusts: below a directory listed in
+ * `assistants.<id>.supervisorPaths`, or the file `assistants.<id>.supervisorBin` names.
+ * Symlinks are followed first, and the resolved path is what runs: a link inside a listed
+ * directory cannot lead out of it.
  */
-export function resolveSupervisorPath(
-  spec: SupervisorSpec,
+export function trustedSupervisorPath(
+  providerId: string,
+  requested: string,
+  trust: SupervisorTrust,
   searchPath?: string
-): string | undefined {
-  const supervisorPath = resolveExecutable(spec.supervisorBin, searchPath);
-  if (!supervisorPath && spec.failClosed) {
+): string {
+  const found = resolveExecutable(requested, searchPath);
+  if (!found) {
     throw misconfigured(
-      `supervisor binary ${spec.supervisorBin} is unavailable; ` +
-        'refusing to run a fail_closed node unconfined'
+      `supervisor binary ${requested} is unavailable; refusing to run a jailed node unconfined`
     );
   }
-  return supervisorPath;
+  const resolved = realpathSync(found);
+  const directories = (trust.supervisorPaths ?? []).map(entry => {
+    const path = expandTilde(entry);
+    if (!isAbsolute(path)) {
+      throw misconfigured(
+        `assistants.${providerId}.supervisorPaths: ${entry} is not an absolute directory`
+      );
+    }
+    return path;
+  });
+  if (directories.some(directory => isBelow(resolved, directory))) return resolved;
+  // The configured supervisor is the operator's own choice. A bare name is looked up on the
+  // plugin's own PATH, never on one the turn brought.
+  const configured = trust.supervisorBin
+    ? resolveExecutable(trust.supervisorBin, process.env.PATH)
+    : undefined;
+  if (configured && realPathOf(configured) === resolved) return resolved;
+  throw misconfigured(
+    `supervisor ${resolved} is not trusted: add its directory to ` +
+      `assistants.${providerId}.supervisorPaths in Archon's config.yaml` +
+      (resolved === found ? '.' : ` (${requested} leads there).`)
+  );
+}
+
+function realPathOf(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function isBelow(path: string, directory: string): boolean {
+  const root = realPathOf(directory);
+  if (!root) return false;
+  const rel = relative(root, path);
+  return rel !== '' && rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
 }
 
 export interface SupervisedCommandInput {

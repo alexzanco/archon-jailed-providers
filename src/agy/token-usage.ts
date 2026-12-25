@@ -1,10 +1,11 @@
-import { Database } from 'bun:sqlite';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import type { TokenUsage } from '@archon/provider-contract';
 import { readCapturedBytes, writePrivateFile } from '../jail/capture-fs';
+import { previewText } from '../jail/failure';
 
 /**
  * AGY does not print token usage. It records one protobuf message per model
@@ -35,15 +36,17 @@ export function jailedAppDataDir(captureRoot: string): string {
 /**
  * Sum the token counts of every recorded step. Undefined when there is no database.
  *
- * With `captureRoot` (a jailed run's database, which the CLI could have swapped for a
- * symlink or FIFO, or surrounded with planted `-wal`/`-shm` links that SQLite would open by
- * name), the database and its write-ahead log are first copied, without following symlinks,
- * into a private temporary folder, and only that copy is opened.
+ * The CLI wrote the database, schema included, so it is opened in a child process with a
+ * time limit: a view or a computed column in it could run forever. With `captureRoot` (a
+ * jailed run's database, which the CLI could have swapped for a symlink or FIFO, or
+ * surrounded with planted `-wal`/`-shm` links that SQLite would open by name), the database
+ * and its write-ahead log are first copied, without following symlinks, into a private
+ * temporary folder, and only that copy is opened.
  */
-export function readAgyTokenTotals(
+export async function readAgyTokenTotals(
   databasePath: string,
   captureRoot?: string
-): AgyTokenTotals | undefined {
+): Promise<AgyTokenTotals | undefined> {
   if (captureRoot === undefined) {
     return existsSync(databasePath) ? sumTokenTotals(databasePath) : undefined;
   }
@@ -55,32 +58,76 @@ export function readAgyTokenTotals(
     writePrivateFile(copy, database);
     const wal = readCapturedBytes(`${databasePath}-wal`, captureRoot);
     if (wal !== undefined) writePrivateFile(`${copy}-wal`, wal);
-    return sumTokenTotals(copy);
+    return await sumTokenTotals(copy);
   } finally {
     rmSync(snapshot, { recursive: true, force: true });
   }
 }
 
-function sumTokenTotals(databasePath: string): AgyTokenTotals {
-  const database = new Database(databasePath, { readonly: true });
-  try {
-    const rows = database
-      .query<{ data: unknown }, []>('SELECT data FROM gen_metadata ORDER BY idx')
-      .all();
-    const totals: AgyTokenTotals = { newInput: 0, cachedInput: 0, output: 0, steps: 0 };
-    for (const row of rows) {
-      if (!(row.data instanceof Uint8Array)) continue;
-      const fields = decodeStepUsage(row.data);
-      if (!fields) continue;
-      totals.newInput += fields.get(2) ?? 0;
-      totals.output += fields.get(3) ?? 0;
-      totals.cachedInput += fields.get(5) ?? 0;
-      totals.steps += 1;
-    }
-    return totals;
-  } finally {
-    database.close();
+/** Longest the child may take, and the most steps and output it may produce. */
+export const TOKEN_READ_TIMEOUT_MS = 5_000;
+const MAX_STEPS = 100_000;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Run by the child: prints one base64 blob per step. `gen_metadata` must be a plain table,
+ * and the schema is not trusted to call functions.
+ */
+const READER = `
+import { Database } from 'bun:sqlite';
+const database = new Database(process.env.TOKEN_DATABASE, { readonly: true });
+database.run('PRAGMA trusted_schema = OFF');
+const found = database
+  .query("SELECT type, sql FROM sqlite_schema WHERE name = 'gen_metadata' COLLATE NOCASE")
+  .all();
+if (found.length !== 1 || found[0].type !== 'table' || /^\\s*CREATE\\s+VIRTUAL/i.test(found[0].sql)) {
+  throw new Error('gen_metadata is not a plain table');
+}
+let steps = 0;
+let out = '';
+for (const row of database.query('SELECT data FROM gen_metadata ORDER BY idx LIMIT ${MAX_STEPS + 1}').iterate()) {
+  if (++steps > ${MAX_STEPS}) throw new Error('gen_metadata has too many rows');
+  if (row.data instanceof Uint8Array) out += Buffer.from(row.data).toString('base64') + '\\n';
+  if (out.length > ${MAX_OUTPUT_BYTES}) throw new Error('gen_metadata is too large');
+}
+process.stdout.write(out);
+`;
+
+/** The step blobs of a database, read by a child that is killed when it takes too long. */
+function readStepBlobs(databasePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      // With BUN_BE_BUN a compiled plugin runs as the bun CLI, so `-e` works in both.
+      process.execPath,
+      ['-e', READER],
+      {
+        cwd: dirname(databasePath),
+        env: { BUN_BE_BUN: '1', TOKEN_DATABASE: databasePath },
+        timeout: TOKEN_READ_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        maxBuffer: MAX_OUTPUT_BYTES * 2,
+      },
+      (error, stdout, stderr) => {
+        if (!error) resolve(stdout);
+        else if (error.killed) reject(new Error('reading the token database took too long'));
+        else reject(new Error(`could not read the token database: ${previewText(stderr, 500)}`));
+      }
+    );
+  });
+}
+
+async function sumTokenTotals(databasePath: string): Promise<AgyTokenTotals> {
+  const totals: AgyTokenTotals = { newInput: 0, cachedInput: 0, output: 0, steps: 0 };
+  for (const line of (await readStepBlobs(databasePath)).split('\n')) {
+    if (!line) continue;
+    const fields = decodeStepUsage(Buffer.from(line, 'base64'));
+    if (!fields) continue;
+    totals.newInput += fields.get(2) ?? 0;
+    totals.output += fields.get(3) ?? 0;
+    totals.cachedInput += fields.get(5) ?? 0;
+    totals.steps += 1;
   }
+  return totals;
 }
 
 /**

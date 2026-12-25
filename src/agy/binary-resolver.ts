@@ -8,9 +8,9 @@
  *  6. Fail `misconfigured` with install / login instructions
  */
 import { accessSync, constants as fsConstants, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { misconfigured } from '../jail/failure';
+import { userHome } from '../jail/home';
 import { expandTilde, resolveExecutable } from '../jail/os-jail';
 
 export type BinarySource = 'env' | 'config' | 'vendor' | 'autodetect' | 'path';
@@ -37,7 +37,7 @@ export function resolveAgyBinaryPath(
       source: 'config',
     };
   }
-  const archonHome = env.ARCHON_HOME ? expandTilde(env.ARCHON_HOME) : join(homedir(), '.archon');
+  const archonHome = env.ARCHON_HOME ? expandTilde(env.ARCHON_HOME) : join(userHome(), '.archon');
   const vendored = join(archonHome, 'vendor', 'agy', 'agy');
   if (isExecutableFile(vendored)) return { path: vendored, source: 'vendor' };
   for (const probe of autodetectPaths()) {
@@ -60,7 +60,7 @@ function validateExecutable(path: string, source: string): string {
 }
 
 function autodetectPaths(): string[] {
-  const paths = [join(homedir(), '.local', 'bin', 'agy')];
+  const paths = [join(userHome(), '.local', 'bin', 'agy')];
   if (process.platform === 'darwin' && process.arch === 'arm64')
     paths.push('/opt/homebrew/bin/agy');
   paths.push('/usr/local/bin/agy');

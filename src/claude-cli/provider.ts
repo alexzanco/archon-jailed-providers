@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   type CredentialStatus,
@@ -17,7 +16,14 @@ import type { ProviderLogSink } from '@archon/provider-contract/plugin';
 import { type BudgetExceeded, BudgetFuse } from '../fuse/budget-fuse';
 import { resolveBudget } from '../fuse/resolve';
 import { misconfigured, previewText, TurnFailure } from '../jail/failure';
+import { userHome } from '../jail/home';
 import { configurePluginLog, pluginLog } from '../jail/log';
+import {
+  STDIN_FILE_ZAI_CORE_VERSION,
+  STDIN_PROMPT_BYTES,
+  supervisorTakesStdinFile,
+  writePromptFile,
+} from '../jail/long-prompt';
 import {
   buildSupervisedCommand,
   createSessionFolder,
@@ -26,8 +32,8 @@ import {
   openSessionFolder,
   providerSessionsRoot,
   resolveExecutable,
-  resolveSupervisorPath,
   type SupervisorSpec,
+  trustedSupervisorPath,
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
@@ -36,13 +42,19 @@ import {
   SUPERVISOR_SETUP_FAILURES,
   type SupervisorEnvelope,
 } from '../jail/supervisor-output';
-import { copyTranscripts, transcriptCopyTarget } from '../jail/transcript-copy';
+import {
+  copyTranscripts,
+  recordSupervisorReport,
+  transcriptCopyTarget,
+} from '../jail/transcript-copy';
 import {
   DEFAULT_HEARTBEAT_MS,
   failedResult,
   type ProcessExit,
   type RunningProcess,
   startProcess,
+  startTurnLimit,
+  stopFailure,
   ToolCallTracker,
   TurnStop,
   toTurnFailure,
@@ -51,6 +63,7 @@ import {
 import {
   API_KEY_ENV,
   API_KEY_HINT,
+  AUTH_CHOICE_HINT,
   buildEnv,
   isAuthFailure,
   JAIL_ENV,
@@ -141,9 +154,12 @@ export class ClaudeCliProvider implements IAgentProvider {
     let sessionId = resumeSessionId;
     let announced = false;
     let retain = false;
+    let disarm = (): void => undefined;
+    let promptFile: ReturnType<typeof writePromptFile> | undefined;
 
     try {
       const config = this.configureLog(options.assistantConfig);
+      disarm = startTurnLimit(stop, config.maxTurnSeconds);
       if (resumeSessionId !== undefined && !isSessionId(resumeSessionId)) {
         throw misconfigured(`Invalid Claude session ID: ${resumeSessionId}`);
       }
@@ -153,6 +169,20 @@ export class ClaudeCliProvider implements IAgentProvider {
       });
       tools = new ToolCallTracker(CLAUDE_CLI_PROVIDER_ID, plan.fuse);
       if (stop.stopped()) return;
+
+      // Too long for one argument: the CLI reads it from stdin instead.
+      const promptBytes = Buffer.byteLength(prompt, 'utf8');
+      const onStdin = promptBytes > STDIN_PROMPT_BYTES;
+      if (onStdin && plan.supervisor) {
+        if (!(await supervisorTakesStdinFile(plan.supervisor.path, buildEnv(env)))) {
+          throw misconfigured(
+            `the prompt is ${promptBytes} bytes, more than one argument can carry, and ` +
+              `supervisor ${plan.supervisor.path} has no \`run --stdin-file\`: use ` +
+              `zai-core-sandbox from zai-core ${STDIN_FILE_ZAI_CORE_VERSION} or later.`
+          );
+        }
+        if (stop.stopped()) return;
+      }
 
       const newSessionId = resumeSessionId ? undefined : randomUUID();
       sessionId = resumeSessionId ?? newSessionId;
@@ -175,8 +205,11 @@ export class ClaudeCliProvider implements IAgentProvider {
         retain = capture.resumed;
       }
 
+      if (onStdin && plan.supervisor) {
+        promptFile = writePromptFile(CLAUDE_CLI_PROVIDER_ID, prompt);
+      }
       const args = buildClaudeArgs({
-        prompt,
+        ...(onStdin ? {} : { prompt }),
         ...(plan.model ? { model: plan.model } : {}),
         ...(plan.effort ? { effort: plan.effort } : {}),
         ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -198,6 +231,7 @@ export class ClaudeCliProvider implements IAgentProvider {
                   name,
                 ]),
                 ...(plan.relay ? ['--credential', `${plan.relay.kind}:${plan.relay.path}`] : []),
+                ...(promptFile ? ['--stdin-file', promptFile.path] : []),
               ],
               binary: plan.binary,
               args,
@@ -212,13 +246,20 @@ export class ClaudeCliProvider implements IAgentProvider {
       });
       // A resumed session appends to its transcript: follow from its current end.
       const offsets = capture ? transcriptOffsets(capture.directory) : undefined;
-      proc = startProcess({ ...command, cwd, env: buildEnv(env, plan.secrets) });
+      proc = startProcess({
+        ...command,
+        cwd,
+        env: buildEnv(env, plan.secrets),
+        ...(onStdin && !plan.supervisor ? { stdin: prompt } : {}),
+      });
 
       const running = proc;
       const heartbeatMs = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
       let lastEmit = Date.now();
       let liveEvents = 0;
       let textBlocks = 0;
+      // The same call can show up in a transcript and again in the final stream.
+      const seenCalls = new Set<string>();
       const onEvent = (event: ClaudeEvent): ProviderChunk[] => {
         liveEvents += 1;
         const chunks: ProviderChunk[] = [];
@@ -232,6 +273,8 @@ export class ClaudeCliProvider implements IAgentProvider {
           textBlocks += 1;
           chunks.push({ type: 'agent_message_chunk', text: event.text });
         } else if (event.kind === 'call') {
+          if (event.id !== 'tool' && seenCalls.has(event.id)) return chunks;
+          seenCalls.add(event.id);
           chunks.push(...tools.start(event.id, event.name, event.input).chunks);
         } else if (event.kind === 'tool_result') {
           chunks.push(
@@ -268,25 +311,29 @@ export class ClaudeCliProvider implements IAgentProvider {
           pluginLog().info('claude_cli.turn_cancelled', {});
           return;
         }
-        throw new TurnFailure('budget_exceeded', stopped.exceeded.evidence);
+        throw stopFailure(stopped, CLAUDE_CLI_PROVIDER_ID);
       }
 
       const exit = await proc.exited;
       const envelope = plan.supervisor ? parseSupervisorEnvelope(proc.stdout()) : undefined;
       const streamText = envelope ? envelope.stdout : proc.stdout();
-      if (capture && liveEvents === 0) {
-        // No transcript to follow (a supervisor that passes stdout through, or a CLI that
-        // wrote none): the final stream is the only record.
-        for (const line of streamText.split('\n')) {
-          for (const event of claudeEvents(line)) {
-            for (const chunk of onEvent(event)) yield chunk;
-          }
+      // A transcript can be missing or incomplete (a supervisor that passes stdout through, a
+      // CLI that wrote none), so the final stream is read too: whole when nothing was seen
+      // live, else only for the tool calls no transcript showed. All of them count.
+      const replayAll = capture !== undefined && liveEvents === 0;
+      for (const line of capture ? streamText.split('\n') : []) {
+        for (const event of claudeEvents(line)) {
+          if (!replayAll && event.kind !== 'call' && event.kind !== 'tool_result') continue;
+          for (const chunk of onEvent(event)) yield chunk;
         }
       }
+      // The replay (or the last transcript lines) may have crossed an enforced budget.
+      const late = stop.stopped();
+      if (late && late.kind !== 'cancel') throw stopFailure(late, CLAUDE_CLI_PROVIDER_ID);
       yield* tools.cancelOpen();
       const summary = summarizeStream(streamText);
       const resultEvent = classifyExit(plan, exit, streamText, proc.stderr(), envelope, summary);
-      if (plan.model && summary.model && !summary.model.startsWith(plan.model)) {
+      if (plan.model && summary.model && !ranRequestedModel(plan.model, summary.model)) {
         throw misconfigured(`claude CLI ran ${summary.model}, not the requested ${plan.model}`);
       }
       const reported = summary.sessionId ?? sessionId;
@@ -325,6 +372,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       }
       finishSession(capture, retain, cwd);
       yield* copyTranscript(capture, sessionId, env);
+      if (plan.supervisor) recordSupervisorReport(sessionId, env, proc.stdout());
       pluginLog().info('claude_cli.turn_completed', {
         session: sessionId ? sessionPreview(sessionId) : null,
         tokens: result.tokens ?? null,
@@ -346,13 +394,16 @@ export class ClaudeCliProvider implements IAgentProvider {
       finishSession(capture, retain, cwd);
       if (retain || !capture)
         yield* copyTranscript(capture, announced ? sessionId : undefined, env);
+      if (plan?.supervisor && proc) recordSupervisorReport(sessionId, env, proc.stdout());
       await pluginLog().host('error', { failureClass: failure.failureClass });
       yield failedResult(failure, announced ? sessionId : undefined);
       yield { type: 'settled' };
     } finally {
+      disarm();
       options.abortSignal?.removeEventListener('abort', onAbort);
       plan?.fuse?.dispose();
       if (proc) await proc.terminate();
+      promptFile?.remove();
       if (capture && !retain) rmSync(capture.directory, { recursive: true, force: true });
     }
   }
@@ -376,6 +427,9 @@ export class ClaudeCliProvider implements IAgentProvider {
       resolveClaudeBinary(config.claudeBinaryPath, request.env);
     } catch (error) {
       return { state: 'check_failed', source: 'native', evidence: toTurnFailure(error).evidence };
+    }
+    if (config.auth === undefined) {
+      return { state: 'check_failed', source: 'native', evidence: AUTH_CHOICE_HINT };
     }
     if (config.auth === 'api-key') {
       const key = locateApiKeyFile(request.env, config.apiKeyPath);
@@ -447,6 +501,12 @@ export class ClaudeCliProvider implements IAgentProvider {
       message: config.supervisorBin
         ? (supervisor ?? `${config.supervisorBin} not found`)
         : 'none configured; nodes name sandbox.supervisor_bin',
+    });
+    checks.push({
+      id: 'auth',
+      label: 'Credential mode',
+      status: config.auth ? 'ok' : 'fail',
+      message: config.auth ?? AUTH_CHOICE_HINT,
     });
     if (config.auth === 'api-key') {
       const key = locateApiKeyFile(env, config.apiKeyPath);
@@ -530,14 +590,15 @@ function planTurn(
   }
   let supervisor: ClaudeTurnPlan['supervisor'];
   if (sandbox.supervisor) {
-    // Once a node declares a jail, claude-cli never runs unconfined, even with
-    // fail_closed: false (and never resumes a jailed session outside its HOME).
-    const spec = { ...sandbox.supervisor, failClosed: true };
-    const path = resolveSupervisorPath(spec, env.PATH);
-    if (!path) {
-      throw misconfigured(`supervisor binary ${spec.supervisorBin} is unavailable`);
-    }
-    supervisor = { spec, path };
+    // Once a node declares a jail it never runs unconfined, even with fail_closed: false
+    // (and never resumes a jailed session outside its HOME).
+    const path = trustedSupervisorPath(
+      CLAUDE_CLI_PROVIDER_ID,
+      sandbox.supervisor.supervisorBin,
+      config,
+      env.PATH
+    );
+    supervisor = { spec: sandbox.supervisor, path };
   }
   const binary = resolveClaudeBinary(config.claudeBinaryPath, env);
   const credential = planCredential(config, env, supervisor !== undefined);
@@ -562,7 +623,8 @@ function planCredential(
   env: Record<string, string>,
   jailed: boolean
 ): Pick<ClaudeTurnPlan, 'secrets' | 'relay'> {
-  const mode = config.auth ?? 'subscription';
+  const mode = config.auth;
+  if (mode === undefined) throw misconfigured(AUTH_CHOICE_HINT);
   if (mode === 'api-key') {
     const source = locateApiKeyFile(env, config.apiKeyPath);
     if (source.kind !== 'file') {
@@ -598,7 +660,8 @@ function planCredential(
 }
 
 export function buildClaudeArgs(input: {
-  prompt: string;
+  /** Absent when the CLI reads it from stdin. */
+  prompt?: string;
   model?: string;
   effort?: string;
   resumeSessionId?: string;
@@ -619,9 +682,28 @@ export function buildClaudeArgs(input: {
   else if (input.newSessionId) args.push('--session-id', input.newSessionId);
   if (input.schema) args.push('--json-schema', JSON.stringify(input.schema));
   // A command file starts with `---` frontmatter; after `--` it is the prompt, not an option.
-  args.push('--', input.prompt);
+  if (input.prompt !== undefined) args.push('--', input.prompt);
   return args;
 }
+
+/**
+ * Whether the model that ran is the one asked for. An alias (`sonnet`, `opus`, ...) accepts
+ * any model of its family, `opusplan` uses two families, and `default` and `best` name
+ * none. A full id must be a prefix of the id that ran. The `[1m]` context suffix is not
+ * part of the model's identity.
+ */
+export function ranRequestedModel(requested: string, ran: string): boolean {
+  const bare = (id: string): string => id.toLowerCase().replace(/\[1m\]$/, '');
+  const want = bare(requested);
+  const got = bare(ran);
+  if (want === 'default' || want === 'best') return true;
+  const families =
+    want === 'opusplan' ? ['opus', 'sonnet'] : MODEL_ALIASES.has(want) ? [want] : undefined;
+  if (!families) return got.startsWith(want);
+  return families.some(family => new RegExp(`(^|-)${family}(-|$)`).test(got));
+}
+
+const MODEL_ALIASES: ReadonlySet<string> = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 
 /** `CLAUDE_BIN_PATH`, then `assistants.claude-cli.claudeBinaryPath`, then PATH. */
 export function resolveClaudeBinary(
@@ -650,7 +732,8 @@ export function resolveClaudeBinary(
 /**
  * Decide what a finished run means. Returns the `result` event, or throws the classified
  * failure: auth, the CLI's reported error, a jail setup failure (misconfigured), the
- * supervisor's budget abort, or a crash (transient).
+ * supervisor's budget abort, a supervisor status other than `ok` (unknown, so never
+ * retried), or a crash (transient).
  */
 function classifyExit(
   plan: ClaudeTurnPlan,
@@ -670,7 +753,7 @@ function classifyExit(
   if (envelope && SUPERVISOR_SETUP_FAILURES.has(envelope.status)) {
     throw misconfigured(`supervisor reported ${envelope.status}. ${detail}`);
   }
-  if (result) return result;
+  if (result && (!envelope || envelope.status === 'ok')) return result;
   if (isAuthFailure(`${stdout}\n${stderr}`)) {
     throw new TurnFailure('auth', `claude CLI is not authenticated. ${detail}. ${SETUP_HINT}`);
   }
@@ -680,11 +763,18 @@ function classifyExit(
       `claude CLI was terminated by signal ${exit.signal}. ${detail}`
     );
   }
+  if (envelope && envelope.status !== 'ok') {
+    // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+    // the same turn again.
+    throw new TurnFailure(
+      'unknown',
+      `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}). ${detail}`
+    );
+  }
   if (envelope) {
     throw new TurnFailure(
       'transient',
-      `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}) ` +
-        `without a result. ${detail}`
+      `claude CLI ended without a result (exit ${String(envelope.returncode)}). ${detail}`
     );
   }
   if (plan.supervisor && exit.code !== 0) {
@@ -720,7 +810,7 @@ function* copyTranscript(
   if (!sessionId) return;
   const target = transcriptCopyTarget(sessionId, env);
   if (!target) return;
-  const home = capture ? join(capture.directory, 'author-home') : env.HOME || homedir();
+  const home = capture ? join(capture.directory, 'author-home') : env.HOME || userHome();
   try {
     const files = transcriptFiles(join(home, '.claude', 'projects'))
       .filter(file => basename(file) === `${sessionId}.jsonl`)

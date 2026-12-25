@@ -47,7 +47,7 @@ export interface BudgetFuseSnapshot {
 export class BudgetFuse {
   private readonly reported = new Set<BudgetLimit>();
   private readonly timer: ReturnType<typeof setTimeout> | undefined;
-  private readonly forbidden: RegExp[];
+  private readonly forbidden: ((value: string) => boolean)[];
   private trippedBy: BudgetExceeded | undefined;
   private toolCalls = 0;
   private toolResultBytes = 0;
@@ -57,7 +57,7 @@ export class BudgetFuse {
     readonly budget: Budget | undefined,
     private readonly onExceeded: (exceeded: BudgetExceeded) => void
   ) {
-    this.forbidden = (budget?.forbidden_path_globs ?? []).map(globToRegExp);
+    this.forbidden = (budget?.forbidden_path_globs ?? []).map(globMatcher);
     if (budget?.max_wall_seconds !== undefined) {
       const seconds = budget.max_wall_seconds;
       this.timer = setTimeout(() => {
@@ -128,19 +128,79 @@ export class BudgetFuse {
   }
 
   private matchForbiddenPath(value: string): string | undefined {
-    const index = this.forbidden.findIndex(pattern => pattern.test(value));
+    const index = this.forbidden.findIndex(matches => matches(value));
     return index < 0 ? undefined : this.budget?.forbidden_path_globs?.[index];
   }
 }
 
+type GlobToken = { kind: 'char'; code: number } | { kind: 'any' } | { kind: 'star' };
+
 /**
- * The fork's glob translation, kept exactly so a ported budget matches the same paths.
- * Note that the `**` → `.*` step is itself rewritten by the `*` step, so `**` ends up as
- * "any one character, then one path-ish token" (`.[^\s"']*`), like `*` but needing at
- * least one character; neither crosses whitespace or a quote.
+ * A substring search for a `forbidden_path_globs` pattern, with the fork's meaning, so a
+ * ported budget matches the same paths: `*` is any run of characters that are neither
+ * whitespace nor a quote, `**` is any one character followed by such a run, `?` is any one
+ * character, everything else is literal. No "one character" crosses a line.
+ *
+ * It runs in time linear in the text: a regular expression with a leading `**` backtracks
+ * quadratically over a long result without spaces, which blocked the plugin for minutes.
  */
-export function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const source = escaped.replace(/\*\*/g, '.*').replace(/\*/g, '[^\\s"\']*').replace(/\?/g, '.');
-  return new RegExp(source);
+export function globMatcher(pattern: string): (value: string) => boolean {
+  const tokens = globTokens(pattern);
+  const literal = longestLiteral(pattern);
+  return value => value.includes(literal) && search(tokens, value);
+}
+
+function globTokens(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === '*' && pattern[index + 1] === '*') {
+      tokens.push({ kind: 'any' }, { kind: 'star' });
+      index += 1;
+    } else if (char === '*') tokens.push({ kind: 'star' });
+    else if (char === '?') tokens.push({ kind: 'any' });
+    else tokens.push({ kind: 'char', code: pattern.charCodeAt(index) });
+  }
+  return tokens;
+}
+
+function longestLiteral(pattern: string): string {
+  return pattern
+    .split(/[*?]/)
+    .reduce((best, part) => (part.length > best.length ? part : best), '');
+}
+
+/** Simulate all partial matches at once: `active[i]` says the first `i` tokens matched. */
+function search(tokens: readonly GlobToken[], value: string): boolean {
+  const end = tokens.length;
+  let active = new Uint8Array(end + 1);
+  let next = new Uint8Array(end + 1);
+  for (let index = 0; ; index += 1) {
+    active[0] = 1; // A match may start anywhere.
+    for (let at = 0; at < end; at += 1) {
+      if (active[at] && tokens[at]?.kind === 'star') active[at + 1] = 1;
+    }
+    if (active[end]) return true;
+    if (index >= value.length) return false;
+    const code = value.charCodeAt(index);
+    const anyChar = code !== 10 && code !== 13 && code !== 0x2028 && code !== 0x2029;
+    const pathChar = isPathChar(code);
+    next.fill(0);
+    for (let at = 0; at < end; at += 1) {
+      if (!active[at]) continue;
+      const token = tokens[at] as GlobToken;
+      if (token.kind === 'star') {
+        if (pathChar) next[at] = 1;
+      } else if (token.kind === 'any' ? anyChar : token.code === code) {
+        next[at + 1] = 1;
+      }
+    }
+    [active, next] = [next, active];
+  }
+}
+
+/** Neither whitespace nor a quote. */
+function isPathChar(code: number): boolean {
+  if (code === 34 || code === 39 || code === 32 || (code >= 9 && code <= 13)) return false;
+  return code < 128 || !/\s/.test(String.fromCharCode(code));
 }

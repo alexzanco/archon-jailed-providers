@@ -5,7 +5,7 @@ Pull requests are welcome. For a larger change, open an issue first.
 ## Setup
 
 You need [Bun](https://bun.sh), version 1.4.5: the build and its tests refuse another one,
-because the third-party notices name that release's sources (see `scripts/notices.ts`).
+because the third-party notices name that release's sources (see `scripts/notices.ts`). The tests also need `python3`, for their stand-in supervisor.
 
 ```sh
 bun install
@@ -23,7 +23,9 @@ bun run validate      # all three
 ```
 
 `bun run format` applies Biome formatting. The tests use stub CLIs and stub supervisors, so they
-need no bubblewrap and no model access. CI runs the same checks on every pull request.
+need no bubblewrap and no model access. CI runs the same checks on every pull request, and
+two tests you can run when you have the parts: `test/real-supervisor.test.ts` and
+`test/archon.test.ts` (see the comment at the top of each).
 
 ## Commits
 
