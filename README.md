@@ -90,7 +90,7 @@ assistants:
 | `model` | Default model for `claude --model`. A node's `model` wins. |
 | `effort` | Default `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. |
 | `claudeBinaryPath` | The `claude` binary. Overrides `CLAUDE_BIN_PATH` and `PATH`. |
-| `auth` | Credential mode, see below. Default `subscription`. |
+| `auth` | Credential mode, see below. **Required**, no default. |
 | `apiKeyPath` | Anthropic API key file for `auth: api-key`. |
 | `oauthTokenPath` | `claude setup-token` token file (one line, mode 0600). Default `$CLAUDE_OAUTH_TOKEN_FILE`, then `~/.config/claude/oauth-token`. |
 | `supervisorBin` | Supervisor used when a node names none. |
@@ -108,9 +108,11 @@ Unknown keys are refused.
 
 | `auth` | Where the real credential lives | Protection |
 |---|---|---|
-| `subscription` (default) | A `claude setup-token` token is passed into the jail by name. | None: a step running in the jail can read it. |
+| `subscription` | A `claude setup-token` token is passed into the jail by name. | None: a step running in the jail can read it. |
 | `api-key` (recommended) | A key file (`apiKeyPath`, default `~/.config/zai-core/anthropic-api-key`, or the older `~/.config/zanco/anthropic-api-key` if only that exists; mode 0600) stays on the host. The supervisor relays it. | The jail holds no real credential. Needs a supervisor that supports `--credential`. |
 | `subscription-relay` (opt-in) | Same relay, for the setup token file (`oauthTokenPath`). | As `api-key`. Read the note below first. |
+
+There is no default: a turn without `auth` fails `misconfigured`.
 
 The host's `ANTHROPIC_API_KEY` variable never reaches the CLI. Runs with `allowUnjailed` have
 no relay and pass the credential to the CLI directly.

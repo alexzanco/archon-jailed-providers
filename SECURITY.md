@@ -33,4 +33,5 @@ Out of scope:
   project that owns them.
 - Behaviour the README documents as a non-guarantee, such as a step spending quota through the
   relay, or a step with network access sending data to public hosts.
-- A step that can read the token under `auth: subscription`.
+- A step that can read the token under `auth: subscription`. That mode is never the default:
+  `assistants.claude-cli.auth` has none and must be chosen.

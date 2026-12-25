@@ -215,7 +215,7 @@ function fixture(provider: 'claude' | 'agy', name: string): string {
 }
 
 describe('claude-cli plugin conformance', () => {
-  const claudeConfig = { claudeBinaryPath: claudeStub };
+  const claudeConfig = { auth: 'subscription', claudeBinaryPath: claudeStub };
   const claudeEnv = (name: string, extra: Record<string, string> = {}): Record<string, string> => ({
     CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
     ANTHROPIC_API_KEY: 'must-not-reach-the-cli',

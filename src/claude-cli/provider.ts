@@ -63,6 +63,7 @@ import {
 import {
   API_KEY_ENV,
   API_KEY_HINT,
+  AUTH_CHOICE_HINT,
   buildEnv,
   isAuthFailure,
   JAIL_ENV,
@@ -427,6 +428,9 @@ export class ClaudeCliProvider implements IAgentProvider {
     } catch (error) {
       return { state: 'check_failed', source: 'native', evidence: toTurnFailure(error).evidence };
     }
+    if (config.auth === undefined) {
+      return { state: 'check_failed', source: 'native', evidence: AUTH_CHOICE_HINT };
+    }
     if (config.auth === 'api-key') {
       const key = locateApiKeyFile(request.env, config.apiKeyPath);
       if (key.kind === 'missing') {
@@ -497,6 +501,12 @@ export class ClaudeCliProvider implements IAgentProvider {
       message: config.supervisorBin
         ? (supervisor ?? `${config.supervisorBin} not found`)
         : 'none configured; nodes name sandbox.supervisor_bin',
+    });
+    checks.push({
+      id: 'auth',
+      label: 'Credential mode',
+      status: config.auth ? 'ok' : 'fail',
+      message: config.auth ?? AUTH_CHOICE_HINT,
     });
     if (config.auth === 'api-key') {
       const key = locateApiKeyFile(env, config.apiKeyPath);
@@ -612,7 +622,8 @@ function planCredential(
   env: Record<string, string>,
   jailed: boolean
 ): Pick<ClaudeTurnPlan, 'secrets' | 'relay'> {
-  const mode = config.auth ?? 'subscription';
+  const mode = config.auth;
+  if (mode === undefined) throw misconfigured(AUTH_CHOICE_HINT);
   if (mode === 'api-key') {
     const source = locateApiKeyFile(env, config.apiKeyPath);
     if (source.kind !== 'file') {

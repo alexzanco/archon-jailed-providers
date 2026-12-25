@@ -19,8 +19,9 @@ export const claudeCliConfigSchema = z.strictObject({
   /** The `claude` binary. Overrides `CLAUDE_BIN_PATH` and PATH. */
   claudeBinaryPath: z.string().min(1).optional(),
   /**
-   * How the CLI authenticates. `subscription` (default): the setup token is handed into the
-   * jail. `api-key`: the key stays on the host and the supervisor relays it, so the jail holds
+   * How the CLI authenticates. Required, with no default: a turn without it is
+   * `misconfigured`. `subscription`: the setup token is handed into the jail, where a step
+   * can read it. `api-key`: the key stays on the host and the supervisor relays it, so the jail holds
    * no real credential (needs a `zai-core-sandbox` with `--credential`; run `zai-core setup`).
    * `subscription-relay`: the same relay for the setup token. Opt-in: see the README note on
    * Anthropic's terms before using it.

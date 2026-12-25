@@ -87,7 +87,7 @@ describe('files planted in the jail', () => {
     const run = await timed(
       new ClaudeCliProvider({ heartbeatMs: 200 }).sendQuery('go', root, undefined, {
         env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-test', ARTIFACTS_DIR: join(root, 'artifacts') },
-        assistantConfig: { claudeBinaryPath: claude },
+        assistantConfig: { auth: 'subscription', claudeBinaryPath: claude },
         nodeConfig: jailed(exe('sup-sparse', HOME_SUPERVISOR)),
       })
     );

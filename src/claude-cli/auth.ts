@@ -5,9 +5,9 @@ import { expandTilde } from '../jail/os-jail';
 
 /**
  * Authentication for the jailed `claude -p`. `assistants.claude-cli.auth` picks one of three
- * modes (see {@link AuthMode}):
+ * modes (see {@link AuthMode}); there is no default, the choice is the operator's:
  *
- * - `subscription` (default, the original behaviour): a long-lived `claude setup-token` token
+ * - `subscription`: a long-lived `claude setup-token` token
  *   handed into the jail by name (`--pass-env CLAUDE_CODE_OAUTH_TOKEN`). The jailed CLI holds
  *   the real token, so a prompt-injected step can read and exfiltrate it. Never the host's own
  *   rotating login (a jailed copy of it could log the host session out). `ANTHROPIC_API_KEY`
@@ -30,6 +30,15 @@ const DEFAULT_TOKEN_FILE = '.config/claude/oauth-token';
 
 export const AUTH_MODES = ['subscription', 'api-key', 'subscription-relay'] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
+
+export const AUTH_CHOICE_HINT =
+  'assistants.claude-cli.auth is not set and has no default. Choose one: ' +
+  '`api-key` (recommended): your API key stays on the host and the supervisor relays it; the ' +
+  'jail holds no real credential, though a running step can spend quota through the relay. ' +
+  '`subscription-relay`: the same relay for your `claude setup-token` token; read the README ' +
+  "note on Anthropic's terms first. " +
+  '`subscription`: the setup token is put into the jail, where a step can read it and send ' +
+  'it wherever the jail can connect.';
 
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 const API_KEY_FILE_ENV = 'ZAI_CORE_ANTHROPIC_API_KEY_FILE';

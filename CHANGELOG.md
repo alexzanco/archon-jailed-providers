@@ -5,6 +5,13 @@ Releases before 0.4.0 are described on the
 
 ## 0.5.0 (unreleased)
 
+### Upgrading (breaking)
+
+- `assistants.claude-cli.auth` has no default any more. It was `subscription`, which puts
+  your setup token into the jail where a step can read it. Set it explicitly: `api-key`
+  (recommended), `subscription-relay` or `subscription`. Without it every turn fails
+  `misconfigured`, `allowUnjailed` turns included.
+
 ### Fixed
 
 - `agy`: a successful reply that only mentions an auth or quota phrase is no longer
