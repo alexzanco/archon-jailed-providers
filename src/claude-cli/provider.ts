@@ -36,7 +36,11 @@ import {
   SUPERVISOR_SETUP_FAILURES,
   type SupervisorEnvelope,
 } from '../jail/supervisor-output';
-import { copyTranscripts, transcriptCopyTarget } from '../jail/transcript-copy';
+import {
+  copyTranscripts,
+  recordSupervisorReport,
+  transcriptCopyTarget,
+} from '../jail/transcript-copy';
 import {
   DEFAULT_HEARTBEAT_MS,
   failedResult,
@@ -337,6 +341,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       }
       finishSession(capture, retain, cwd);
       yield* copyTranscript(capture, sessionId, env);
+      if (plan.supervisor) recordSupervisorReport(sessionId, env, proc.stdout());
       pluginLog().info('claude_cli.turn_completed', {
         session: sessionId ? sessionPreview(sessionId) : null,
         tokens: result.tokens ?? null,
@@ -358,6 +363,7 @@ export class ClaudeCliProvider implements IAgentProvider {
       finishSession(capture, retain, cwd);
       if (retain || !capture)
         yield* copyTranscript(capture, announced ? sessionId : undefined, env);
+      if (plan?.supervisor && proc) recordSupervisorReport(sessionId, env, proc.stdout());
       await pluginLog().host('error', { failureClass: failure.failureClass });
       yield failedResult(failure, announced ? sessionId : undefined);
       yield { type: 'settled' };

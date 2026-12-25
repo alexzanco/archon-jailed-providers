@@ -1023,11 +1023,8 @@ printf '%s' "answer"
     const pending = readdirSync(join(sessionsDir, 'agy')).filter(name =>
       name.startsWith('.pending-')
     );
-    // The folder stays pending and unmarked: nothing can resume it.
-    expect(pending.length).toBeGreaterThan(0);
-    for (const name of pending) {
-      expect(existsSync(join(sessionsDir, 'agy', `${name}.session.json`))).toBe(false);
-    }
+    // Nothing could resume it, so it does not stay.
+    expect(pending).toEqual([]);
     rmSync(blocker, { recursive: true, force: true });
   });
 
@@ -1082,7 +1079,11 @@ printf done
     );
     expect(chunks.at(-1)).toEqual({ type: 'settled' });
     const target = join(artifacts, 'provider-sessions', conversationId);
-    expect(readdirSync(target).sort()).toEqual([`${conversationId}.db`, 'transcript_full.jsonl']);
+    expect(readdirSync(target).sort()).toEqual([
+      `${conversationId}.db`,
+      'supervisor.json',
+      'transcript_full.jsonl',
+    ]);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 
@@ -1118,7 +1119,7 @@ printf done
     expect(resultOf(chunks).isError).not.toBe(true);
     expect(chunks.some(chunk => chunk.type === 'warning')).toBe(true);
     const target = join(artifacts, 'provider-sessions', conversationId);
-    expect(existsSync(target) ? readdirSync(target) : []).toEqual([]);
+    expect(readdirSync(target)).toEqual(['supervisor.json']);
     rmSync(join(sessionsDir, 'agy', conversationId), { recursive: true, force: true });
   });
 
@@ -1484,4 +1485,74 @@ describe('AgyProvider: budgets hold', () => {
     expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 20_000);
+});
+
+describe('AgyProvider: what stays on the host', () => {
+  const root = join(sessionsDir, 'agy');
+  const pendingFolders = (): string[] =>
+    readdirSync(root).filter(name => name.startsWith('.pending-'));
+
+  test('a turn no conversation claimed leaves no folder with the seeded login', async () => {
+    const home = join(tmpRoot, 'seed-home');
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), 'secret');
+    // Seeds the token as the real supervisor does, then fails before naming a conversation.
+    const supervisor = exe(
+      'agy-seeding-supervisor',
+      `#!/bin/sh
+while [ "$1" != "--" ]; do
+  if [ "$1" = "--capture-root" ]; then shift; root="$1"; mkdir -p "$root/author-home"; fi
+  if [ "$1" = "--seed-file" ]; then shift; cp "\${1%%:*}" "$root/author-home/token"; fi
+  shift
+done
+echo '{"status":"AUTHOR_EXIT_NONZERO","returncode":1,"stdout":"","stderr":"boom"}'
+exit 1
+`
+    );
+    const before = existsSync(root) ? pendingFolders() : [];
+    await withHome(home, async () => {
+      const chunks = await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          assistantConfig: { agyBinaryPath: exe('agy-never', '#!/bin/sh\n') },
+          nodeConfig: jailed(supervisor, policy('seeding')),
+        })
+      );
+      expectFailure(chunks, 'unknown');
+    });
+    expect(pendingFolders()).toEqual(before);
+  });
+
+  test.each(['ok', 'AUTHOR_EXIT_NONZERO'])(
+    'records the supervisor status %s beside the transcript, without stdout',
+    async status => {
+      const conversation = `0000000${status.length % 10}-1111-4222-8333-444444444444`;
+      const supervisor = exe(
+        `agy-record-${status}`,
+        `#!/bin/sh
+while [ "$1" != "--" ]; do
+  if [ "$1" = "--capture-root" ]; then shift; mkdir -p "$1/author-home"; fi
+  shift
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--log-file" ]; then shift; printf 'Print mode: conversation=${conversation}\\n' > "$1"; fi
+  shift
+done
+echo '{"status":"${status}","returncode":0,"stdout":"the private reply","stderr":"note"}'
+`
+      );
+      const artifacts = join(tmpRoot, `record-${status}`);
+      await collect(
+        new AgyProvider().sendQuery('x', tmpRoot, undefined, {
+          env: { ARTIFACTS_DIR: artifacts },
+          assistantConfig: { agyBinaryPath: exe('agy-unused', '#!/bin/sh\n') },
+          nodeConfig: jailed(supervisor, policy(`record-${status}`)),
+        })
+      );
+      const record = readFileSync(
+        join(artifacts, 'provider-sessions', conversation, 'supervisor.json'),
+        'utf8'
+      );
+      expect(JSON.parse(record)).toEqual({ status, returncode: 0, stderr: 'note' });
+    }
+  );
 });

@@ -165,7 +165,8 @@ A node without a jail is refused unless `assistants.<id>.allowUnjailed: true`. A
 
 Jailed sessions live under `ARCHON_PROVIDER_SESSIONS_DIR`, else
 `$XDG_RUNTIME_DIR/archon-provider-sessions/<id>/`, else `/tmp/archon-provider-sessions-<uid>/`.
-Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`.
+Transcripts (never credentials) are copied to `$ARTIFACTS_DIR/provider-sessions/<session>/`,
+next to `supervisor.json`, the supervisor's report of the turn without the CLI's stdout.
 
 ## Security model
 

@@ -30,6 +30,16 @@ Releases before 0.4.0 are described on the
 - Every turn now has a total time limit, `assistants.<id>.maxTurnSeconds` (default 3600),
   because heartbeats keep Archon's idle timeout from firing. A turn over it fails
   `budget_exceeded`.
+- Files a jailed step plants no longer stall the plugin: transcripts are followed from a
+  byte offset, asynchronously and with a limit per poll, and AGY's token database is read in
+  a child process with a time limit, only when `gen_metadata` is a plain table.
+- `agy`: a turn that no conversation claimed leaves no folder behind, so no copy of the
+  seeded login stays on disk.
+
+### Added
+
+- `$ARTIFACTS_DIR/provider-sessions/<session>/supervisor.json` records the supervisor's
+  report of a jailed turn (status, return code, stderr; never stdout).
 
 ## 0.4.0
 

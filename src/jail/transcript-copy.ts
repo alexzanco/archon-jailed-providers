@@ -1,7 +1,10 @@
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { readCapturedBytes, writePrivateFile } from './capture-fs';
+import { previewText } from './failure';
+import { pluginLog } from './log';
 import { isSessionId, resolveSessionsRoot } from './os-jail';
+import { parseSupervisorEnvelope } from './supervisor-output';
 
 /**
  * Where a turn's transcript copy goes:
@@ -63,6 +66,37 @@ export function copyTranscripts(
     written.push(destination);
   }
   return written;
+}
+
+const MAX_RECORDED_STDERR = 4000;
+
+/**
+ * Keep the durable record that confinement held: the supervisor's report of the turn,
+ * without the CLI's stdout, as `supervisor.json` beside the transcript copy. A supervisor
+ * that printed no report is recorded with a null status. Best effort.
+ */
+export function recordSupervisorReport(
+  sessionId: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  supervisorStdout: string
+): void {
+  const target = sessionId ? transcriptCopyTarget(sessionId, env) : undefined;
+  if (!target) return;
+  const report = parseSupervisorEnvelope(supervisorStdout);
+  try {
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    assertRealDirectoryBelow(target, target);
+    writePrivateFile(
+      join(target, 'supervisor.json'),
+      JSON.stringify({
+        status: report?.status ?? null,
+        returncode: report?.returncode ?? null,
+        stderr: previewText(report?.stderr ?? '', MAX_RECORDED_STDERR),
+      })
+    );
+  } catch (error) {
+    pluginLog().warn('os_jail.supervisor_record_failed', { err: error, target });
+  }
 }
 
 /** `directory` must be `target` or below it without passing through a symlink. */

@@ -1,7 +1,7 @@
-import { type Dirent, existsSync, lstatSync, readdirSync } from 'node:fs';
+import { type Dirent, existsSync, lstatSync, opendirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { TokenUsage } from '@archon/provider-contract';
-import { readCapturedText } from '../jail/capture-fs';
+import { CapturedFollower, capturedSize } from '../jail/follow';
 import { pluginLog } from '../jail/log';
 
 /**
@@ -17,6 +17,7 @@ export type ClaudeEvent =
 
 const TRANSCRIPT_POLL_MS = 1000;
 const STDOUT_POLL_MS = 200;
+const MAX_TRANSCRIPT_FILES = 1000;
 
 export interface StreamSummary {
   sessionId?: string;
@@ -112,10 +113,17 @@ export async function* tailStdout(
   }
 }
 
+/** Most a poll reads, in all and from one file, and the most it reads after the CLI exited. */
+const POLL_BYTES = 8 * 1024 * 1024;
+const FILE_BYTES = 4 * 1024 * 1024;
+const FINAL_BYTES = 64 * 1024 * 1024;
+
 /**
  * Follow the transcripts in a jailed HOME: the supervisor captures the CLI's stdout until it
  * exits, so its transcript is the live view. A resumed session appends to its transcript, so
- * reading starts at each file's current end.
+ * reading starts at each file's current end. The step can plant files here: a poll reads
+ * the files with the least unread first, and only so much, so junk cannot stall the turn.
+ * What a poll leaves out, the final stream still counts.
  */
 export async function* tailTranscripts(
   captureRoot: string,
@@ -123,8 +131,10 @@ export async function* tailTranscripts(
   initialOffsets: ReadonlyMap<string, number> = transcriptOffsets(captureRoot)
 ): AsyncGenerator<ClaudeEvent> {
   const projects = join(captureRoot, 'author-home', '.claude', 'projects');
-  const offsets = new Map(initialOffsets);
+  const follower = new CapturedFollower(captureRoot, initialOffsets);
+  const refused = new Set<string>();
   let done = false;
+  let finalBytes = 0;
   exited.then(
     () => {
       done = true;
@@ -135,21 +145,35 @@ export async function* tailTranscripts(
   );
   for (;;) {
     const finished = done;
-    for (const file of transcriptFiles(projects)) {
-      const text = readTranscript(file, captureRoot);
-      if (text === undefined) continue;
-      const lines = completeLines(text, offsets.get(file) ?? 0, finished);
-      offsets.set(file, lines.offset);
+    const files = transcriptFiles(projects)
+      .map(file => ({ file, pending: follower.pending(file) }))
+      .filter(entry => entry.pending > 0 || finished)
+      .sort((a, b) => a.pending - b.pending);
+    let budget = POLL_BYTES;
+    let progressed = 0;
+    for (const { file } of files) {
+      let read: { lines: string[]; bytes: number };
+      try {
+        read = await follower.read(file, Math.min(budget, FILE_BYTES), finished);
+      } catch (error) {
+        if (!refused.has(file)) pluginLog().warn('claude_cli.transcript_refused', { err: error });
+        refused.add(file);
+        continue;
+      }
+      budget -= read.bytes;
+      progressed += read.bytes;
       const subagent = basename(dirname(file)) === 'subagents';
-      for (const line of lines.lines) {
+      for (const line of read.lines) {
         for (const event of claudeEvents(line)) {
           // A subagent's tool calls count; its words are not the turn's.
           if (!subagent || event.kind === 'call' || event.kind === 'tool_result') yield event;
         }
       }
     }
-    if (finished) return;
-    await sleep(TRANSCRIPT_POLL_MS);
+    if (finished) {
+      finalBytes += progressed;
+      if (progressed === 0 || finalBytes >= FINAL_BYTES) return;
+    } else await sleep(TRANSCRIPT_POLL_MS);
   }
 }
 
@@ -158,23 +182,10 @@ export function transcriptOffsets(captureRoot: string): Map<string, number> {
   const projects = join(captureRoot, 'author-home', '.claude', 'projects');
   const offsets = new Map<string, number>();
   for (const file of transcriptFiles(projects)) {
-    const text = readTranscript(file, captureRoot);
-    if (text !== undefined) offsets.set(file, text.length);
+    const size = capturedSize(file, captureRoot);
+    if (size !== undefined) offsets.set(file, size);
   }
   return offsets;
-}
-
-/**
- * A transcript in the jailed HOME, read without following symlinks or blocking on a FIFO
- * (the CLI can plant either). Undefined when it is gone or refused; a refusal is logged.
- */
-function readTranscript(file: string, captureRoot: string): string | undefined {
-  try {
-    return readCapturedText(file, captureRoot);
-  } catch (error) {
-    pluginLog().warn('claude_cli.transcript_refused', { err: error });
-    return undefined;
-  }
 }
 
 /**
@@ -191,8 +202,9 @@ export function transcriptFiles(projects: string): string[] {
     for (const session of directories(project)) {
       files.push(...transcriptsIn(join(session, 'subagents')));
     }
+    if (files.length >= MAX_TRANSCRIPT_FILES) break;
   }
-  return files.sort();
+  return files.slice(0, MAX_TRANSCRIPT_FILES).sort();
 }
 
 function directories(path: string): string[] {
@@ -207,13 +219,28 @@ function transcriptsIn(path: string): string[] {
     .map(entry => join(path, entry.name));
 }
 
-/** A directory's entries; none when it is missing, not a directory or a symlink. */
+/**
+ * A directory's first entries; none when it is missing, not a directory or a symlink. The
+ * count is capped: listing is synchronous and the step can create any number of files.
+ */
 function entries(path: string): Dirent[] {
+  const found: Dirent[] = [];
   try {
-    return lstatSync(path).isDirectory() ? readdirSync(path, { withFileTypes: true }) : [];
+    if (!lstatSync(path).isDirectory()) return found;
+    const directory = opendirSync(path);
+    try {
+      while (found.length < MAX_TRANSCRIPT_FILES) {
+        const entry = directory.readSync();
+        if (!entry) break;
+        found.push(entry);
+      }
+    } finally {
+      directory.closeSync();
+    }
   } catch {
-    return [];
+    // Unreadable: nothing to follow.
   }
+  return found;
 }
 
 /** The lines after `offset` that end in a newline (all of them once `final`). */

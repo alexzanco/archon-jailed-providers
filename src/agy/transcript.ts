@@ -1,4 +1,5 @@
-import { readCapturedText } from '../jail/capture-fs';
+import { readCapturedHead, readCapturedText } from '../jail/capture-fs';
+import { CapturedFollower } from '../jail/follow';
 import { join, relative, resolve } from 'node:path';
 import { userHome } from '../jail/home';
 
@@ -33,6 +34,10 @@ const CONVERSATION_ID_PATTERN =
   /(?:Print mode: conversation=|Created conversation )([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 const APP_DATA_DIR_PATTERN = /CLI app data directory: (.+)$/m;
 const TAIL_POLL_INTERVAL_MS = 250;
+/** Most a poll reads of the transcript, and the most read after the CLI exited. */
+const POLL_BYTES = 4 * 1024 * 1024;
+const FINAL_BYTES = 64 * 1024 * 1024;
+const LOG_HEAD_BYTES = 8 * 1024 * 1024;
 
 function fallbackAppDataDir(): string {
   return join(userHome(), '.gemini', 'antigravity-cli');
@@ -53,7 +58,8 @@ export async function* tailAgyTranscript(input: {
 }): AsyncGenerator<AgyEvent> {
   const parser = new AgyTranscriptParser();
   let location: TranscriptLocation | undefined;
-  let offset = input.initialOffset ?? 0;
+  let follower: CapturedFollower | undefined;
+  let finalBytes = 0;
   let done = false;
   input.done.then(
     () => {
@@ -67,24 +73,30 @@ export async function* tailAgyTranscript(input: {
   for (;;) {
     const finished = done;
     if (!location) {
-      const logText = readTextIfExists(input.logFilePath, input.captureRoot);
+      const logText = readAgyLog(input.logFilePath, input.captureRoot);
       if (logText) {
         location = resolveTranscriptLocation(logText, input.captureRoot);
-        if (location) yield { kind: 'session', conversationId: location.conversationId };
-      }
-    }
-    if (location) {
-      const next = readNewText(location.transcriptPath, offset, input.captureRoot);
-      if (next) {
-        offset = next.offset;
-        // Write outcomes are read even with tool events off: they decide the turn.
-        for (const event of parser.parseText(next.text)) {
-          if (input.toolEvents || event.kind === 'write') yield event;
+        if (location) {
+          follower = new CapturedFollower(input.captureRoot, [
+            [location.transcriptPath, input.initialOffset ?? 0],
+          ]);
+          yield { kind: 'session', conversationId: location.conversationId };
         }
       }
     }
-    if (finished) return;
-    await sleep(TAIL_POLL_INTERVAL_MS);
+    let progressed = 0;
+    if (location?.transcriptPath && follower) {
+      const read = await readLines(follower, location.transcriptPath, finished);
+      progressed = read.bytes;
+      // Write outcomes are read even with tool events off: they decide the turn.
+      for (const event of parser.parseText(read.lines.map(line => `${line}\n`).join(''))) {
+        if (input.toolEvents || event.kind === 'write') yield event;
+      }
+    }
+    if (finished) {
+      finalBytes += progressed;
+      if (progressed === 0 || finalBytes >= FINAL_BYTES) return;
+    } else await sleep(TAIL_POLL_INTERVAL_MS);
   }
 }
 
@@ -194,14 +206,32 @@ function readTextIfExists(path: string, captureRoot?: string): string | undefine
   }
 }
 
-function readNewText(
+/** The next lines of the transcript; missing or refused reads as nothing. */
+async function readLines(
+  follower: CapturedFollower,
   path: string,
-  offset: number,
-  captureRoot?: string
-): { text: string; offset: number } | undefined {
-  const text = readTextIfExists(path, captureRoot);
-  if (text === undefined || text.length <= offset) return undefined;
-  return { text: text.slice(offset), offset: text.length };
+  final: boolean
+): Promise<{ lines: string[]; bytes: number }> {
+  try {
+    return await follower.read(path, POLL_BYTES, final);
+  } catch {
+    return { lines: [], bytes: 0 };
+  }
+}
+
+/**
+ * AGY's log file: the whole of it, or its first {@link LOG_HEAD_BYTES} for a jailed run,
+ * whose step could grow it without bound. AGY names the conversation, the app data
+ * directory and the model at the start. Throws as `openCapturedFile` does.
+ */
+export function readAgyLog(path: string, captureRoot?: string): string | undefined {
+  try {
+    return captureRoot === undefined
+      ? readCapturedText(path)
+      : readCapturedHead(path, captureRoot, LOG_HEAD_BYTES);
+  } catch {
+    return undefined;
+  }
 }
 
 function sleep(ms: number): Promise<void> {

@@ -403,8 +403,9 @@ describe('ClaudeCliProvider: jailed turns', () => {
     const copied = join(artifacts, 'provider-sessions', session, `${session}.jsonl`);
     expect(readFileSync(copied, 'utf8')).toBe(`${transcript}\n`);
     // Only the transcript leaves the jailed HOME.
-    expect(readdirSync(join(artifacts, 'provider-sessions', session))).toEqual([
+    expect(readdirSync(join(artifacts, 'provider-sessions', session)).sort()).toEqual([
       `${session}.jsonl`,
+      'supervisor.json',
     ]);
   });
 
@@ -968,4 +969,25 @@ describe('ClaudeCliProvider: budgets hold', () => {
     expect(expectFailure(chunks, 'budget_exceeded').evidence).toMatch(/maxTurnSeconds/);
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 20_000);
+});
+
+describe('ClaudeCliProvider: record of the confinement', () => {
+  test.each(['ok', 'BROKER_FAILED'])(
+    'records the supervisor status %s beside the transcript, without stdout',
+    async status => {
+      const artifacts = join(tmpRoot, `record-${status}`);
+      const options = jailed(
+        fakeSupervisor(`sup-record-${status}`, status),
+        fakeClaude('claude-record')
+      );
+      options.env = { ARTIFACTS_DIR: artifacts };
+      await collect(new ClaudeCliProvider().sendQuery('hi', tmpRoot, undefined, options));
+      const [session] = readdirSync(join(artifacts, 'provider-sessions'));
+      const record = readFileSync(
+        join(artifacts, 'provider-sessions', session as string, 'supervisor.json'),
+        'utf8'
+      );
+      expect(JSON.parse(record)).toEqual({ status, returncode: 0, stderr: '' });
+    }
+  );
 });

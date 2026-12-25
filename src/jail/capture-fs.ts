@@ -26,7 +26,7 @@ import { dirname, join, relative } from 'node:path';
  * it, which also rejects symlinked parent directories that lead elsewhere.
  */
 
-/** Larger files are refused: the plugin reads captured files whole. */
+/** Larger files are refused where the plugin reads them whole. */
 export const MAX_CAPTURED_FILE_BYTES = 256 * 1024 * 1024;
 
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -39,7 +39,11 @@ const CHUNK_BYTES = 1024 * 1024;
  * it is a symlink, not a regular file, too large, or (with `root`) outside `root`.
  * The caller closes the returned descriptor.
  */
-export function openCapturedFile(path: string, root?: string): number | undefined {
+export function openCapturedFile(
+  path: string,
+  root?: string,
+  maxBytes = MAX_CAPTURED_FILE_BYTES
+): number | undefined {
   let fd: number;
   try {
     fd = openSync(path, READ_FLAGS);
@@ -52,8 +56,8 @@ export function openCapturedFile(path: string, root?: string): number | undefine
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw new Error(`refusing to read ${path}: not a regular file`);
-    if (stats.size > MAX_CAPTURED_FILE_BYTES) {
-      throw new Error(`refusing to read ${path}: larger than ${MAX_CAPTURED_FILE_BYTES} bytes`);
+    if (stats.size > maxBytes) {
+      throw new Error(`refusing to read ${path}: larger than ${maxBytes} bytes`);
     }
     if (root !== undefined) assertOpenedInside(fd, path, root);
     return fd;
@@ -77,6 +81,24 @@ export function readCapturedBytes(path: string, root?: string): Buffer | undefin
 /** A captured file's text, or undefined when it does not exist. Throws as {@link openCapturedFile}. */
 export function readCapturedText(path: string, root?: string): string | undefined {
   return readCapturedBytes(path, root)?.toString('utf8');
+}
+
+/** The first `maxBytes` of a captured file as text, or undefined when it does not exist. */
+export function readCapturedHead(path: string, root: string, maxBytes: number): string | undefined {
+  const fd = openCapturedFile(path, root, Number.POSITIVE_INFINITY);
+  if (fd === undefined) return undefined;
+  try {
+    const buffer = Buffer.alloc(Math.min(fstatSync(fd).size, maxBytes));
+    let total = 0;
+    while (total < buffer.length) {
+      const read = readSync(fd, buffer, total, buffer.length - total, total);
+      if (read === 0) break;
+      total += read;
+    }
+    return buffer.toString('utf8', 0, total);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**

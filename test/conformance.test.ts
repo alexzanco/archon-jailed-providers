@@ -24,7 +24,7 @@ import { type ConnectedProvider, connectProvider } from '@archon/provider-contra
 import { releaseAsset } from '../scripts/build';
 import { descriptor as agyDescriptor } from '../src/agy/descriptor';
 import { descriptor as claudeDescriptor } from '../src/claude-cli/descriptor';
-import { writeExecutable } from '../src/testing/helpers';
+import { writeExecutable, writeGenMetadata } from '../src/testing/helpers';
 
 const ROOT = join(import.meta.dir, '..');
 const FIXTURES = join(import.meta.dir, '__fixtures__');
@@ -112,6 +112,10 @@ t="$app/brain/$conversation/.system_generated/logs"
 mkdir -p "$t"
 printf 'I1210 common.go:156] CLI app data directory: %s\\nI1210 printmode.go:156] Print mode: conversation=%s, sending message\\n' "$app" "$conversation" > "$log_file"
 [ -z "$STUB_FIXTURE" ] || cat "$STUB_FIXTURE" >> "$t/transcript_full.jsonl"
+if [ -n "$STUB_DATABASE" ]; then
+  mkdir -p "$app/conversations"
+  cp "$STUB_DATABASE" "$app/conversations/$conversation.db"
+fi
 sleep "\${STUB_SLEEP:-0}"
 [ -z "$STUB_STDERR" ] || printf '%s\\n' "$STUB_STDERR" >&2
 printf '%s' "\${STUB_STDOUT:-}"
@@ -450,6 +454,15 @@ describe('agy plugin conformance', () => {
     });
     expect(violations).toEqual([]);
   }, 180_000);
+
+  // The compiled plugin reads the database in a child of its own executable.
+  test('reads token usage from the conversation database', async () => {
+    const database = join(tmpRoot, 'tokens.db');
+    writeGenMetadata(database, [{ newInput: 10, output: 4, cached: 6 }]);
+    const env = agyEnv('plain', { STUB_DATABASE: database });
+    const chunks = await collect(turn('agy', env, jailed()));
+    expect(chunks.at(-2)).toMatchObject({ type: 'result', tokens: { input: 16, output: 4 } });
+  }, 60_000);
 
   test('the resumed turn reuses the jailed HOME without replaying earlier tool rows', async () => {
     const first = await collect(turn('agy', agyEnv('tools'), jailed()));
