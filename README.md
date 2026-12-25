@@ -49,7 +49,7 @@ The jail gets a random per-run secret that works nowhere else.
 
 ## Requirements
 
-- Linux.
+- Linux. No macOS builds are published: the jail needs bubblewrap.
 - [bubblewrap](https://github.com/containers/bubblewrap), [passt](https://passt.top) (`pasta`)
   and nftables, for the supervisor's jail. On Debian or Ubuntu:
   `sudo apt install bubblewrap passt nftables`.
@@ -81,6 +81,8 @@ assistants:
     auth: api-key                                # subscription | api-key | subscription-relay
     apiKeyPath: ~/.config/zai-core/anthropic-api-key
     supervisorBin: /path/to/zai-core-sandbox
+    supervisorPaths:                             # only if nodes name their own supervisor
+      - /path/to/project/.venv/bin
 ```
 
 `assistants.claude-cli`:
@@ -94,15 +96,28 @@ assistants:
 | `apiKeyPath` | Anthropic API key file for `auth: api-key`. |
 | `oauthTokenPath` | `claude setup-token` token file (one line, mode 0600). Default `$CLAUDE_OAUTH_TOKEN_FILE`, then `~/.config/claude/oauth-token`. |
 | `supervisorBin` | Supervisor used when a node names none. |
+| `supervisorPaths` | Directories whose executables a node's `supervisor_bin` may name, see below. |
 | `allowUnjailed` | Let a node without a jail run unjailed. Default off: such a node is refused. |
 | `maxTurnSeconds` | Longest one turn may run, default 3600. |
 | `logFile` | Plugin log file. |
 
 `assistants.agy`: `model`, `agyBinaryPath`, `printTimeout`, `additionalDirectories`, `sandbox`,
 `dangerouslySkipPermissions`, `transcriptToolEvents`, `oauthTokenPath` (login token seeded
-into a fresh jail), `supervisorBin`, `allowUnjailed`, `maxTurnSeconds`, `logFile`.
+into a fresh jail), `supervisorBin`, `supervisorPaths`, `allowUnjailed`, `maxTurnSeconds`, `logFile`.
 
 Unknown keys are refused.
+
+A jailed `agy` node that writes files needs `dangerouslySkipPermissions: true`: print mode
+cannot ask for permission, and the turn fails `misconfigured` when a write is refused. The
+jail is the boundary.
+
+### Trusted supervisors
+
+The supervisor is what confines the step, and a workflow's YAML names it. So it must be the
+file `assistants.<id>.supervisorBin` names (a bare name means the one on Archon's own
+`PATH`), or sit below a directory in
+`assistants.<id>.supervisorPaths`. Symlinks are followed before the check, so list the
+directory the file really is in. List only directories that a jailed step cannot write.
 
 ### Credential modes (`assistants.claude-cli.auth`)
 
@@ -153,7 +168,7 @@ never an empty path.
 | `os` | `bwrap`. Required to get a jail. |
 | `policy_path` | The supervisor's policy file. Passed through unread. |
 | `supervisor_bin` | Supervisor executable. Falls back to `supervisorBin` in the config. One of the two is required. |
-| `fail_closed` | Default `true`: if the jail cannot be built, the turn fails. |
+| `fail_closed` | Accepted, without effect: a node that declares a jail never runs unjailed. |
 | `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |
 | `budget` | `enforcement`, `max_tool_calls`, `max_tool_result_bytes`, `max_single_tool_result_bytes`, `max_wall_seconds`, `forbidden_path_globs`. |
 
@@ -183,8 +198,9 @@ What the design provides:
 
 - The CLI runs in a bubblewrap jail built by the supervisor from your policy. It does not see
   the rest of your home directory.
-- A node with no jail is refused by default (`allowUnjailed` is off). A jail that cannot be
-  built fails the turn (`fail_closed`).
+- A node with no jail is refused by default (`allowUnjailed` is off). A node that declares a
+  jail never runs without it.
+- Only a supervisor the operator's config trusts is run.
 - With `auth: api-key` or `subscription-relay`, the jail holds no real model credential. The
   relay forwards only Anthropic API requests.
 - A per-turn budget can stop a step that makes too many tool calls or runs too long.

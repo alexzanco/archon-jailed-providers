@@ -72,7 +72,6 @@ export function resolveSandbox(
     supervisor: {
       policyPath: expandEnvReferences(sandbox.policy_path, env, 'policy_path'),
       supervisorBin: expandEnvReferences(supervisorBin, env, 'supervisor_bin'),
-      failClosed: sandbox.fail_closed !== false,
     },
     ...(sandbox.enabled !== undefined ? { cliSandbox: sandbox.enabled } : {}),
     ...(sandbox.budget !== undefined ? { budget: sandbox.budget } : {}),

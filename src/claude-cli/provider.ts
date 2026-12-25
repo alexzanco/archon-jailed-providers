@@ -32,8 +32,8 @@ import {
   openSessionFolder,
   providerSessionsRoot,
   resolveExecutable,
-  resolveSupervisorPath,
   type SupervisorSpec,
+  trustedSupervisorPath,
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
@@ -590,14 +590,15 @@ function planTurn(
   }
   let supervisor: ClaudeTurnPlan['supervisor'];
   if (sandbox.supervisor) {
-    // Once a node declares a jail, claude-cli never runs unconfined, even with
-    // fail_closed: false (and never resumes a jailed session outside its HOME).
-    const spec = { ...sandbox.supervisor, failClosed: true };
-    const path = resolveSupervisorPath(spec, env.PATH);
-    if (!path) {
-      throw misconfigured(`supervisor binary ${spec.supervisorBin} is unavailable`);
-    }
-    supervisor = { spec, path };
+    // Once a node declares a jail it never runs unconfined, even with fail_closed: false
+    // (and never resumes a jailed session outside its HOME).
+    const path = trustedSupervisorPath(
+      CLAUDE_CLI_PROVIDER_ID,
+      sandbox.supervisor.supervisorBin,
+      config,
+      env.PATH
+    );
+    supervisor = { spec: sandbox.supervisor, path };
   }
   const binary = resolveClaudeBinary(config.claudeBinaryPath, env);
   const credential = planCredential(config, env, supervisor !== undefined);

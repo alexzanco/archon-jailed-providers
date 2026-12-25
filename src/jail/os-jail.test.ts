@@ -26,7 +26,6 @@ import {
   pruneExpiredSessionFolders,
   resolveExecutable,
   resolveSessionsRoot,
-  resolveSupervisorPath,
   sessionMarkerPath,
   writeSessionMarker,
 } from './os-jail';
@@ -97,30 +96,6 @@ describe('resolveExecutable', () => {
     expect(resolveExecutable('search-path-sup', '/nonexistent')).toBeUndefined();
     expect(expandTilde('~/x')).toBe(join(userHome(), 'x'));
     expect(expandTilde('/abs/~/x')).toBe('/abs/~/x');
-  });
-});
-
-describe('resolveSupervisorPath', () => {
-  test('fails closed, misconfigured, when the supervisor cannot be found', () => {
-    let thrown: unknown;
-    try {
-      withPath('/nonexistent', () =>
-        resolveSupervisorPath({ policyPath: '/p', supervisorBin: 'absent', failClosed: true })
-      );
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBeInstanceOf(TurnFailure);
-    expect((thrown as TurnFailure).failureClass).toBe('misconfigured');
-    expect((thrown as TurnFailure).evidence).toMatch(/supervisor binary absent is unavailable/);
-  });
-
-  test('returns undefined when the spec is not fail-closed', () => {
-    expect(
-      withPath('/nonexistent', () =>
-        resolveSupervisorPath({ policyPath: '/p', supervisorBin: 'absent', failClosed: false })
-      )
-    ).toBeUndefined();
   });
 });
 

@@ -11,6 +11,14 @@ Releases before 0.4.0 are described on the
   your setup token into the jail where a step can read it. Set it explicitly: `api-key`
   (recommended), `subscription-relay` or `subscription`. Without it every turn fails
   `misconfigured`, `allowUnjailed` turns included.
+- A node's supervisor must be trusted by the operator's config: below a directory in
+  `assistants.<id>.supervisorPaths`, or the file `assistants.<id>.supervisorBin` names.
+  Symlinks are followed first. A node whose `sandbox.supervisor_bin` points elsewhere fails
+  `misconfigured`.
+- `agy`: a node that declares a jail never runs unconfined. `fail_closed: false` with
+  `allowUnjailed: true` used to run it unjailed when the supervisor was missing.
+- No macOS builds are published any more: without a jail there, they could only run
+  unjailed.
 
 ### Fixed
 

@@ -215,7 +215,11 @@ function fixture(provider: 'claude' | 'agy', name: string): string {
 }
 
 describe('claude-cli plugin conformance', () => {
-  const claudeConfig = { auth: 'subscription', claudeBinaryPath: claudeStub };
+  const claudeConfig = {
+    auth: 'subscription',
+    supervisorPaths: [tmpRoot],
+    claudeBinaryPath: claudeStub,
+  };
   const claudeEnv = (name: string, extra: Record<string, string> = {}): Record<string, string> => ({
     CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
     ANTHROPIC_API_KEY: 'must-not-reach-the-cli',
@@ -355,7 +359,7 @@ describe('claude-cli plugin conformance', () => {
 });
 
 describe('agy plugin conformance', () => {
-  const agyConfig = { agyBinaryPath: agyStub };
+  const agyConfig = { supervisorPaths: [tmpRoot], agyBinaryPath: agyStub };
   const agyEnv = (name: string | undefined, extra: Record<string, string> = {}) => ({
     ...(name ? { STUB_FIXTURE: fixture('agy', name) } : {}),
     STUB_STDOUT: name === 'tools' ? 'Clean; stopped before reading.' : 'The repo is clean.',

@@ -31,6 +31,11 @@ export const agyConfigSchema = z.strictObject({
   oauthTokenPath: z.string().min(1).optional(),
   /** Supervisor used when a node's `sandbox` names none. */
   supervisorBin: z.string().min(1).optional(),
+  /**
+   * Directories (absolute, `~` allowed) whose executables may supervise a jail, besides
+   * `supervisorBin`. A node naming any other supervisor is refused.
+   */
+  supervisorPaths: z.array(z.string().min(1)).optional(),
   /** Run without the OS jail when a node declares none. Off: such a node is refused. */
   allowUnjailed: z.boolean().optional(),
   /**

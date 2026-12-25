@@ -27,8 +27,8 @@ import {
   openSessionFolder,
   providerSessionsRoot,
   resolveExecutable,
-  resolveSupervisorPath,
   type SupervisorSpec,
+  trustedSupervisorPath,
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
@@ -155,7 +155,7 @@ export class AgyProvider implements IAgentProvider {
     try {
       const config = this.configureLog(options.assistantConfig);
       disarm = startTurnLimit(stop, config.maxTurnSeconds);
-      plan = planTurn(prompt, config, options, env, resumeSessionId !== undefined, exceeded => {
+      plan = planTurn(prompt, config, options, env, exceeded => {
         tools.onBudgetExceeded(exceeded);
         if (exceeded.enforcement === 'enforce') stop.trigger({ kind: 'budget', exceeded });
       });
@@ -452,14 +452,11 @@ function planTurn(
   config: AgyConfig,
   options: SendQueryOptions,
   env: Record<string, string>,
-  resuming: boolean,
   onBudget: (exceeded: BudgetExceeded) => void
 ): AgyTurnPlan {
   const sandbox = resolveSandbox(options.nodeConfig?.sandbox, env, {
     ...(config.supervisorBin ? { supervisorBin: config.supervisorBin } : {}),
   });
-  // A jailed conversation lives in its jailed HOME: never resume it unconfined.
-  if (sandbox.supervisor && resuming) sandbox.supervisor.failClosed = true;
   const budget = resolveBudget(sandbox.budget);
   // Tool limits count the transcript's tool events: without them they would never trip.
   if (budget?.enforcement === 'enforce' && config.transcriptToolEvents === false) {
@@ -487,14 +484,15 @@ function planTurn(
   }
   let supervisor: AgyTurnPlan['supervisor'];
   if (sandbox.supervisor) {
-    const path = resolveSupervisorPath(sandbox.supervisor, env.PATH);
-    if (path) supervisor = { spec: sandbox.supervisor, path };
-    else if (!config.allowUnjailed) {
-      throw misconfigured(
-        `supervisor binary ${sandbox.supervisor.supervisorBin} is unavailable and ` +
-          'assistants.agy.allowUnjailed is not set; refusing to run unconfined'
-      );
-    }
+    // Once a node declares a jail it never runs unconfined, whatever fail_closed and
+    // allowUnjailed say: allowUnjailed is only for nodes that declare none.
+    const path = trustedSupervisorPath(
+      AGY_PROVIDER_ID,
+      sandbox.supervisor.supervisorBin,
+      config,
+      env.PATH
+    );
+    supervisor = { spec: sandbox.supervisor, path };
   }
   const binary = resolveAgyBinaryPath(config.agyBinaryPath, env).path;
   const model = options.model ?? config.model;

@@ -4,8 +4,7 @@
  * in `sha256sum` format next to them, with the third-party notices (see notices.ts).
  *
  *   bun scripts/build.ts                 # linux-x64 (the host target)
- *   bun scripts/build.ts --all           # also linux-arm64, darwin-x64, darwin-arm64
- *   bun scripts/build.ts --target bun-darwin-arm64
+ *   bun scripts/build.ts --all           # also linux-arm64
  *   bun scripts/build.ts --out /tmp/x    # another output folder than dist/
  *
  * Cross targets need Bun to download that target's runtime once.
@@ -37,7 +36,8 @@ export const PLUGINS = [
 ] as const;
 
 const DEFAULT_TARGETS = ['bun-linux-x64'];
-const ALL_TARGETS = ['bun-linux-x64', 'bun-linux-arm64', 'bun-darwin-x64', 'bun-darwin-arm64'];
+// Linux only: the jail is bubblewrap, so a macOS build could only run unjailed.
+const ALL_TARGETS = ['bun-linux-x64', 'bun-linux-arm64'];
 
 /** The release asset name for a Bun compile target, as Archon's `releaseAsset` builds it. */
 export function releaseAsset(executable: string, bunTarget: string): string {

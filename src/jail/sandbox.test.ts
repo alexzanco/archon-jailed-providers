@@ -53,7 +53,7 @@ describe('resolveSandbox', () => {
     expect(resolveSandbox({ enabled: false }, env)).toEqual({ cliSandbox: false });
   });
 
-  test('parses a bwrap node, expands it and defaults to fail-closed', () => {
+  test('parses a bwrap node, expands it; fail_closed is accepted', () => {
     expect(
       resolveSandbox(
         {
@@ -67,15 +67,14 @@ describe('resolveSandbox', () => {
       supervisor: {
         policyPath: '/run/user/1000/p.json',
         supervisorBin: '/run/user/1000/sup',
-        failClosed: true,
       },
     });
     expect(
       resolveSandbox(
         { os: 'bwrap', policy_path: '/p', supervisor_bin: 'sup', fail_closed: false },
         env
-      ).supervisor?.failClosed
-    ).toBe(false);
+      ).supervisor
+    ).toEqual({ policyPath: '/p', supervisorBin: 'sup' });
   });
 
   test('falls back to the configured supervisor and keeps enabled and budget', () => {
@@ -85,7 +84,7 @@ describe('resolveSandbox', () => {
         supervisorBin: 'zai-core-sandbox',
       })
     ).toEqual({
-      supervisor: { policyPath: '/p', supervisorBin: 'zai-core-sandbox', failClosed: true },
+      supervisor: { policyPath: '/p', supervisorBin: 'zai-core-sandbox' },
       cliSandbox: true,
       budget,
     });

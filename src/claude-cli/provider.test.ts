@@ -156,7 +156,7 @@ function jailed(
 ): SendQueryOptions {
   return {
     model: 'claude-opus-5-5',
-    assistantConfig: { auth: 'subscription', claudeBinaryPath: claude },
+    assistantConfig: { auth: 'subscription', supervisorPaths: [tmpRoot], claudeBinaryPath: claude },
     nodeConfig: {
       sandbox: { os: 'bwrap', policy_path: policy(), supervisor_bin: supervisor, ...sandbox },
       effort: 'high',
@@ -167,7 +167,12 @@ function jailed(
 function unjailed(claude: string, extra: Partial<SendQueryOptions> = {}): SendQueryOptions {
   return {
     model: 'claude-opus-5-5',
-    assistantConfig: { auth: 'subscription', allowUnjailed: true, claudeBinaryPath: claude },
+    assistantConfig: {
+      auth: 'subscription',
+      allowUnjailed: true,
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+    },
     ...extra,
   };
 }
@@ -204,6 +209,7 @@ describe('ClaudeCliProvider: configuration', () => {
         assistantConfig: {
           auth: 'subscription',
           allowUnjailed: true,
+          supervisorPaths: [tmpRoot],
           claudeBinaryPath: claude,
           oauthTokenPath: join(tmpRoot, 'missing-token'),
         },
@@ -355,6 +361,7 @@ describe('ClaudeCliProvider: jailed turns', () => {
     const lenient = jailed(missing, claude, { fail_closed: false });
     lenient.assistantConfig = {
       auth: 'subscription',
+      supervisorPaths: [tmpRoot],
       claudeBinaryPath: claude,
       allowUnjailed: true,
     };
@@ -686,7 +693,11 @@ describe('ClaudeCliProvider: credentials', () => {
   test('checkCredential reports usable, not_connected and unusable without spending', async () => {
     const provider = new ClaudeCliProvider();
     const claude = fakeClaude('claude-cred');
-    const config = { auth: 'subscription' as const, claudeBinaryPath: claude };
+    const config = {
+      auth: 'subscription' as const,
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+    };
     expect(
       await provider.checkCredential({
         assistantConfig: config,
@@ -709,7 +720,7 @@ describe('ClaudeCliProvider: credentials', () => {
     ).toMatchObject({ state: 'unusable' });
     expect(
       await provider.checkCredential({
-        assistantConfig: { claudeBinaryPath: join(tmpRoot, 'nope') },
+        assistantConfig: { supervisorPaths: [tmpRoot], claudeBinaryPath: join(tmpRoot, 'nope') },
         env: {},
       })
     ).toMatchObject({ state: 'check_failed' });
@@ -738,7 +749,12 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const supervisor = fakeSupervisor('supervisor-relay-key');
     const path = keyFile();
     const options = jailed(supervisor, claude);
-    options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath: path };
+    options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+      auth: 'api-key',
+      apiKeyPath: path,
+    };
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 
     const chunks = await collect(
@@ -763,7 +779,12 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const supervisor = fakeSupervisor('supervisor-relay-nokey');
     for (const apiKeyPath of [join(tmpRoot, 'absent-key'), keyFile(0o644)]) {
       const options = jailed(supervisor, claude);
-      options.assistantConfig = { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath };
+      options.assistantConfig = {
+        supervisorPaths: [tmpRoot],
+        claudeBinaryPath: claude,
+        auth: 'api-key',
+        apiKeyPath,
+      };
       const chunks = await collect(
         new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
       );
@@ -778,6 +799,7 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const path = tokenFile();
     const options = jailed(supervisor, claude);
     options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
       claudeBinaryPath: claude,
       auth: 'subscription-relay',
       oauthTokenPath: path,
@@ -793,7 +815,11 @@ describe('ClaudeCliProvider: credential relay modes', () => {
   test('subscription-relay refuses a token that only lives in the environment', async () => {
     const claude = fakeClaude('claude-relay-envtoken');
     const options = jailed(fakeSupervisor('supervisor-relay-envtoken'), claude);
-    options.assistantConfig = { claudeBinaryPath: claude, auth: 'subscription-relay' };
+    options.assistantConfig = {
+      supervisorPaths: [tmpRoot],
+      claudeBinaryPath: claude,
+      auth: 'subscription-relay',
+    };
     // CLAUDE_CODE_OAUTH_TOKEN is set by beforeEach: the supervisor could not read it.
     const chunks = await collect(
       new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)
@@ -818,7 +844,7 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const claude = fakeClaude('claude-no-auth');
     const provider = new ClaudeCliProvider();
     const options = jailed(fakeSupervisor('supervisor-no-auth'), claude);
-    options.assistantConfig = { claudeBinaryPath: claude };
+    options.assistantConfig = { supervisorPaths: [tmpRoot], claudeBinaryPath: claude };
     const { evidence } = expectFailure(
       await collect(provider.sendQuery('go', tmpRoot, undefined, options)),
       'misconfigured'
@@ -839,6 +865,7 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const options = unjailed(claude);
     options.assistantConfig = {
       allowUnjailed: true,
+      supervisorPaths: [tmpRoot],
       claudeBinaryPath: claude,
       auth: 'api-key',
       apiKeyPath: keyFile(),
@@ -855,7 +882,12 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     const claude = fakeClaude('claude-relay-check');
     const check = (apiKeyPath: string) =>
       provider.checkCredential({
-        assistantConfig: { claudeBinaryPath: claude, auth: 'api-key', apiKeyPath },
+        assistantConfig: {
+          supervisorPaths: [tmpRoot],
+          claudeBinaryPath: claude,
+          auth: 'api-key',
+          apiKeyPath,
+        },
         env: {},
       });
     expect((await check(keyFile())).state).toBe('usable');
@@ -991,6 +1023,7 @@ describe('ClaudeCliProvider: budgets hold', () => {
         assistantConfig: {
           auth: 'subscription',
           allowUnjailed: true,
+          supervisorPaths: [tmpRoot],
           claudeBinaryPath: claude,
           maxTurnSeconds: 1,
         },

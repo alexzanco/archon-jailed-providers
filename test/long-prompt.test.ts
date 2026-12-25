@@ -75,7 +75,11 @@ describe('long prompts', () => {
     const chunks = await collect(
       new ClaudeCliProvider().sendQuery(prompt, root, undefined, {
         ...auth,
-        assistantConfig: { auth: 'subscription', claudeBinaryPath: claude('claude-long') },
+        assistantConfig: {
+          auth: 'subscription',
+          supervisorPaths: [root],
+          claudeBinaryPath: claude('claude-long'),
+        },
         nodeConfig: jail(supervisor('sup-long')),
       })
     );
@@ -92,7 +96,11 @@ describe('long prompts', () => {
     const chunks = await collect(
       new ClaudeCliProvider().sendQuery(LONG, root, undefined, {
         ...auth,
-        assistantConfig: { auth: 'subscription', claudeBinaryPath: claude('claude-old') },
+        assistantConfig: {
+          auth: 'subscription',
+          supervisorPaths: [root],
+          claudeBinaryPath: claude('claude-old'),
+        },
         nodeConfig: jail(old),
       })
     );
@@ -108,6 +116,7 @@ describe('long prompts', () => {
         ...auth,
         assistantConfig: {
           auth: 'subscription',
+          supervisorPaths: [root],
           claudeBinaryPath: claude('claude-open'),
           allowUnjailed: true,
         },

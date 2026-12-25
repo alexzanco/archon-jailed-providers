@@ -87,7 +87,11 @@ describe('files planted in the jail', () => {
     const run = await timed(
       new ClaudeCliProvider({ heartbeatMs: 200 }).sendQuery('go', root, undefined, {
         env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-test', ARTIFACTS_DIR: join(root, 'artifacts') },
-        assistantConfig: { auth: 'subscription', claudeBinaryPath: claude },
+        assistantConfig: {
+          auth: 'subscription',
+          supervisorPaths: [root],
+          claudeBinaryPath: claude,
+        },
         nodeConfig: jailed(exe('sup-sparse', HOME_SUPERVISOR)),
       })
     );
@@ -128,7 +132,7 @@ printf reply
     chmodSync(agy, 0o755);
     const run = await timed(
       new AgyProvider().sendQuery('go', root, undefined, {
-        assistantConfig: { agyBinaryPath: agy },
+        assistantConfig: { supervisorPaths: [root], agyBinaryPath: agy },
         nodeConfig: jailed(exe('sup-view', HOME_SUPERVISOR)),
       })
     );
