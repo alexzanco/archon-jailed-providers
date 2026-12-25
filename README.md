@@ -58,8 +58,8 @@ The jail gets a random per-run secret that works nowhere else.
   `sudo apt install bubblewrap passt nftables`.
 - [Archon](https://github.com/coleam00/Archon) 0.20.0 or later. These plugins speak provider
   plugin protocol 8, which Archon 0.20.0 introduced; the host refuses any other protocol.
-- A supervisor executable. `zai-core-sandbox` from `zai-core` 0.8.0 or later (or `zanco-sandbox` from `zanco` 0.7.x) supports the credential
-  relay.
+- A supervisor executable: your own entry point around `run_supervised` (see above). `zai-core`
+  0.8.0 or later (or `zanco` 0.7.x) supports the credential relay.
 - The CLI you want to drive (`claude` or `agy`) on the host.
 - To build or develop: [Bun](https://bun.sh) 1.4.5 and `python3` (the stand-in supervisor of
   the tests is a Python script).
@@ -84,7 +84,7 @@ assistants:
   claude-cli:
     auth: api-key                                # subscription | api-key | subscription-relay
     apiKeyPath: ~/.config/zai-core/anthropic-api-key
-    supervisorBin: /path/to/zai-core-sandbox
+    supervisorBin: /path/to/your-supervisor      # your entry point, not the bare zai-core-sandbox
     supervisorPaths:                             # only if nodes name their own supervisor
       - /path/to/project/.venv/bin
 ```
@@ -111,9 +111,9 @@ into a fresh jail), `supervisorBin`, `supervisorPaths`, `allowUnjailed`, `maxTur
 
 Unknown keys are refused.
 
-A jailed `agy` node that writes files needs `dangerouslySkipPermissions: true`: print mode
-cannot ask for permission, and the turn fails `misconfigured` when a write is refused. The
-jail is the boundary.
+Set `dangerouslySkipPermissions: true` for a jailed `agy` node that writes files. Without it,
+AGY allows some writes and refuses others: print mode cannot ask for permission, and the turn
+fails `misconfigured` when a write is refused. The jail is the boundary.
 
 ### Trusted supervisors
 
