@@ -1,6 +1,6 @@
 import { readCapturedText } from '../jail/capture-fs';
-import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { userHome } from '../jail/home';
 
 /**
  * AGY in print mode reports nothing on stdout until it exits. Its live view is the private
@@ -32,7 +32,7 @@ const APP_DATA_DIR_PATTERN = /CLI app data directory: (.+)$/m;
 const TAIL_POLL_INTERVAL_MS = 250;
 
 function fallbackAppDataDir(): string {
-  return join(homedir(), '.gemini', 'antigravity-cli');
+  return join(userHome(), '.gemini', 'antigravity-cli');
 }
 
 /**

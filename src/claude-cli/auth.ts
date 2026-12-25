@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { userHome } from '../jail/home';
 import { expandTilde } from '../jail/os-jail';
 
 /**
@@ -85,7 +85,7 @@ export function locateClaudeSetupToken(
     ? expandTilde(configuredPath)
     : env[TOKEN_FILE_ENV] ||
       env[LEGACY_TOKEN_FILE_ENV] ||
-      join(env.HOME || homedir(), DEFAULT_TOKEN_FILE);
+      join(env.HOME || userHome(), DEFAULT_TOKEN_FILE);
   return checkPrivateFile(path);
 }
 
@@ -116,7 +116,7 @@ export function locateApiKeyFile(
   if (configuredPath) return checkPrivateFile(expandTilde(configuredPath));
   const fromEnv = env[API_KEY_FILE_ENV] || env[LEGACY_API_KEY_FILE_ENV];
   if (fromEnv) return checkPrivateFile(fromEnv);
-  const home = env.HOME || homedir();
+  const home = env.HOME || userHome();
   const current = checkPrivateFile(join(home, DEFAULT_API_KEY_FILE));
   if (current.kind === 'missing' && current.problem === undefined) {
     const legacy = checkPrivateFile(join(home, LEGACY_API_KEY_FILE));

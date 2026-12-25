@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   type CredentialStatus,
@@ -17,6 +16,7 @@ import type { ProviderLogSink } from '@archon/provider-contract/plugin';
 import { type BudgetExceeded, BudgetFuse } from '../fuse/budget-fuse';
 import { resolveBudget } from '../fuse/resolve';
 import { misconfigured, previewText, TurnFailure } from '../jail/failure';
+import { userHome } from '../jail/home';
 import { configurePluginLog, pluginLog } from '../jail/log';
 import {
   buildSupervisedCommand,
@@ -720,7 +720,7 @@ function* copyTranscript(
   if (!sessionId) return;
   const target = transcriptCopyTarget(sessionId, env);
   if (!target) return;
-  const home = capture ? join(capture.directory, 'author-home') : env.HOME || homedir();
+  const home = capture ? join(capture.directory, 'author-home') : env.HOME || userHome();
   try {
     const files = transcriptFiles(join(home, '.claude', 'projects'))
       .filter(file => basename(file) === `${sessionId}.jsonl`)

@@ -10,11 +10,12 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { TurnFailure } from './failure';
+import { userHome } from './home';
 import {
   buildSupervisedCommand,
   claimSessionFolder,
@@ -94,7 +95,7 @@ describe('resolveExecutable', () => {
     const bin = writeExecutable('search-path-sup');
     expect(resolveExecutable('search-path-sup', tmpRoot)).toBe(bin);
     expect(resolveExecutable('search-path-sup', '/nonexistent')).toBeUndefined();
-    expect(expandTilde('~/x')).toBe(join(homedir(), 'x'));
+    expect(expandTilde('~/x')).toBe(join(userHome(), 'x'));
     expect(expandTilde('/abs/~/x')).toBe('/abs/~/x');
   });
 });

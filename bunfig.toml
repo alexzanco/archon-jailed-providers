@@ -1,3 +1,7 @@
 [install]
 # Reproducible installs: the lockfile is committed.
 saveTextLockfile = true
+
+[test]
+# No test may reach a real CLI: see test/preload.ts.
+preload = ["./test/preload.ts"]

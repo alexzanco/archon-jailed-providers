@@ -11,11 +11,12 @@ import {
   statSync,
   utimesSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { sessionPreview } from '@archon/provider-contract';
 import { writePrivateFile } from './capture-fs';
 import { misconfigured } from './failure';
+import { userHome } from './home';
 import { pluginLog } from './log';
 
 /**
@@ -95,8 +96,8 @@ export interface SupervisorSpec {
 
 /** `~` or `~/...` to the user's home. */
 export function expandTilde(path: string): string {
-  if (path === '~') return homedir();
-  if (path.startsWith('~/')) return join(homedir(), path.slice(2));
+  if (path === '~') return userHome();
+  if (path.startsWith('~/')) return join(userHome(), path.slice(2));
   return path;
 }
 
