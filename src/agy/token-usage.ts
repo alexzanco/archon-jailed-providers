@@ -10,9 +10,10 @@ import { readCapturedBytes, writePrivateFile } from '../jail/capture-fs';
  * AGY does not print token usage. It records one protobuf message per model
  * step in its per-conversation SQLite database,
  * `<app data dir>/conversations/<conversationId>.db`, table `gen_metadata`.
- * Each blob holds a nested message (tag 2, length-delimited) whose varint
- * fields are: 1 = model id, 2 = new input tokens, 3 = output tokens,
- * 5 = cached input tokens.
+ * The usage of a step is the message at field path 1/17/2 of its blob, with the
+ * varint fields 1 = model id, 2 = new input tokens, 3 = output tokens,
+ * 5 = cached input tokens. The path is walked field by field: a byte scan reads
+ * the wrong bytes once a length needs more than one byte.
  */
 
 export interface AgyTokenTotals {
@@ -98,43 +99,78 @@ export function agyTurnTokenUsage(
   return { input, output, total: input + output };
 }
 
+const USAGE_PATH = [1, 17, 2];
+
 /**
- * Find the first `0x12 <len> 0x08` (tag 2, then a field-1 varint key) and read
- * up to four varint fields from there. Returns them when fields 1, 2 and 3 are
- * all present. `<len>` is never 0x0a, matching the reference decoder.
+ * The token counts of one step. Undefined, never a throw, when the blob is malformed or
+ * truncated, has no message at {@link USAGE_PATH}, or that message has no token count.
+ * Protobuf leaves zero values out, so a missing count among the others is zero.
  */
 function decodeStepUsage(blob: Uint8Array): Map<number, number> | undefined {
-  for (let start = 0; start + 2 < blob.length; start += 1) {
-    if (blob[start] !== 0x12 || blob[start + 1] === 0x0a || blob[start + 2] !== 0x08) continue;
-    const fields = new Map<number, number>();
-    let index = start + 2;
-    try {
-      for (let count = 0; count < 4; count += 1) {
-        const key = readVarint(blob, index);
-        index = key.next;
-        if ((key.value & 7) !== 0) break;
-        const value = readVarint(blob, index);
-        index = value.next;
-        fields.set(Math.floor(key.value / 8), value.value);
-      }
-    } catch {
-      start += 2; // like a regex scan, the next candidate starts after this match
-      continue;
-    }
-    if (fields.has(1) && fields.has(2) && fields.has(3)) return fields;
-    start += 2;
+  let message = readMessage(blob);
+  for (const field of USAGE_PATH) {
+    const nested = message?.find(
+      entry => entry.field === field && entry.value instanceof Uint8Array
+    )?.value;
+    message = nested instanceof Uint8Array ? readMessage(nested) : undefined;
   }
-  return undefined;
+  if (!message) return undefined;
+  const counts = new Map<number, number>();
+  for (const { field, value } of message) {
+    if (typeof value === 'number') counts.set(field, value);
+  }
+  return [2, 3, 5].some(field => counts.has(field)) ? counts : undefined;
 }
 
-function readVarint(data: Uint8Array, start: number): { value: number; next: number } {
+interface ProtoField {
+  field: number;
+  /** A number for a varint, the bytes for a length-delimited field, else undefined. */
+  value: number | Uint8Array | undefined;
+}
+
+/** The fields of one protobuf message, or undefined if it does not parse to its last byte. */
+function readMessage(data: Uint8Array): ProtoField[] | undefined {
+  const fields: ProtoField[] = [];
+  let index = 0;
+  while (index < data.length) {
+    const key = readVarint(data, index);
+    if (!key) return undefined;
+    const field = Math.floor(key.value / 8);
+    const wireType = key.value % 8;
+    index = key.next;
+    let value: number | Uint8Array | undefined;
+    if (wireType === 0) {
+      const varint = readVarint(data, index);
+      if (!varint) return undefined;
+      value = varint.value;
+      index = varint.next;
+    } else if (wireType === 2) {
+      const length = readVarint(data, index);
+      if (!length) return undefined;
+      index = length.next + length.value;
+      value = data.subarray(length.next, index);
+    } else if (wireType === 1) {
+      index += 8;
+    } else if (wireType === 5) {
+      index += 4;
+    } else {
+      return undefined;
+    }
+    if (field === 0 || index > data.length) return undefined;
+    fields.push({ field, value });
+  }
+  return fields;
+}
+
+function readVarint(data: Uint8Array, start: number): { value: number; next: number } | undefined {
   let value = 0;
   let multiplier = 1;
-  for (let index = start; index < data.length; index += 1) {
-    const byte = data[index];
+  // A 64-bit varint is at most ten bytes.
+  for (let index = start; index < data.length && index < start + 10; index += 1) {
+    const byte = data[index] ?? 0;
     value += (byte & 0x7f) * multiplier;
     multiplier *= 128;
     if ((byte & 0x80) === 0) return { value, next: index + 1 };
   }
-  throw new RangeError('truncated protobuf varint');
+  return undefined;
 }
