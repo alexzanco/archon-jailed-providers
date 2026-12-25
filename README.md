@@ -71,7 +71,7 @@ archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
 archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
-Install only the one you use. To pin a release, append a tag, for example `@v0.4.0`.
+Install only the one you use. To pin a release, append a tag, for example `@v0.5.0`.
 
 ## Configure
 

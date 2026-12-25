@@ -3,7 +3,7 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
-## 0.5.0 (unreleased)
+## 0.5.0
 
 ### Upgrading (breaking)
 
