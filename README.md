@@ -71,7 +71,7 @@ archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
 archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
-Install only the one you use. To pin a release, append a tag, for example `@v0.5.0`.
+Install only the one you use. To pin a release, append a tag, for example `@v1.0.0-rc.1`.
 `archon plugin add` and `update` without a tag take the latest release that is not a
 prerelease, so name the tag to install a `-rc` release. To upgrade or roll back, see
 [UPGRADING.md](UPGRADING.md).
@@ -265,7 +265,7 @@ This is a convention of the workflows, not something the plugin requires. zai-co
 | Key | Meaning |
 |---|---|
 | `os` | `bwrap`. Required to get a jail. |
-| `policy_path` | The supervisor's policy file. Passed through unread. |
+| `policy_path` | The supervisor's policy file. Passed through unread. With `zai-core` 1.0 a policy for `agy` must have `"engine": "agy"`, or the run is refused. |
 | `supervisor_bin` | Supervisor executable. Falls back to `supervisorBin` in the config. One of the two is required. |
 | `fail_closed` | Accepted, without effect: a node that declares a jail never runs unjailed. |
 | `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |

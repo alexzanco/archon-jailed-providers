@@ -3,7 +3,7 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
-## Unreleased
+## 1.0.0-rc.1
 
 ### Upgrading (breaking)
 
@@ -11,6 +11,8 @@ Releases before 0.4.0 are described on the
   `$ZANCO_ANTHROPIC_API_KEY_FILE` and `~/.config/zanco/anthropic-api-key` are no longer read.
   Move the key file to `~/.config/zai-core/`, or set `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` or
   `assistants.claude-cli.apiKeyPath`.
+- With `zai-core` 1.0, name the engine in every sandbox policy an `agy` node uses:
+  `"engine": "agy"`. `zai-core` refuses the run without it.
 - The supervisor must be `zai-core` 0.8.0 or later. `zanco` 0.7.x is no longer supported.
 
 ### Added
