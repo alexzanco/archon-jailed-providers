@@ -1,6 +1,6 @@
 /**
  * The plugins use a supervisor's exit code only as zero or non-zero; the envelope's `status`
- * classifies a failed turn. zai-core 1.0 renumbers the exit codes and keeps the statuses, so
+ * classifies a failed turn. zai-core 0.13.0 renumbers the exit codes and keeps the statuses, so
  * both generations must end a turn the same way, also when the report is missing or cut off.
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +21,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** status, the failure class, the exit code of zai-core 0.x and of 1.0. */
+/** status, the failure class, the exit code of zai-core before 0.13.0 and from it. */
 const CASES = [
   ['SANDBOX_FAIL_CLOSED', 'misconfigured', 2, 120],
   ['BROKER_FAILED', 'misconfigured', 3, 121],
@@ -79,7 +79,7 @@ const report = (status: string): string =>
   JSON.stringify({ status, returncode: 1, stdout: '', stderr: 'why' });
 
 for (const [provider, turn] of Object.entries(PROVIDERS)) {
-  describe(`${provider}: supervisor exit codes of zai-core 0.x and 1.0`, () => {
+  describe(`${provider}: supervisor exit codes of zai-core before and from 0.13.0`, () => {
     for (const [status, failure, oldCode, newCode] of CASES) {
       for (const code of [oldCode, newCode]) {
         test(`${status}, exit ${code}`, async () => {

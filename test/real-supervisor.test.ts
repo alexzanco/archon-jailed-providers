@@ -50,7 +50,7 @@ function suite(): void {
   const output = join(root, 'output');
   mkdirSync(output);
   const policy = join(root, 'policy.json');
-  // zai-core 1.0 refuses an `agy` command whose policy does not name the engine. Releases
+  // zai-core 0.13.0 or later refuses an `agy` command whose policy does not name the engine. Releases
   // before 0.12.0 do not know the key and refuse it.
   const namesEngine = PYTHON
     ? Bun.spawnSync([

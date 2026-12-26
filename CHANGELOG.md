@@ -11,8 +11,12 @@ Releases before 0.4.0 are described on the
   `$ZANCO_ANTHROPIC_API_KEY_FILE` and `~/.config/zanco/anthropic-api-key` are no longer read.
   Move the key file to `~/.config/zai-core/`, or set `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` or
   `assistants.claude-cli.apiKeyPath`.
-- With `zai-core` 1.0, name the engine in every sandbox policy an `agy` node uses:
-  `"engine": "agy"`. `zai-core` refuses the run without it.
+- With `zai-core` 0.13.0 or later, name the engine in every sandbox policy an `agy` node
+  uses: `"engine": "agy"`. `zai-core` refuses the run without it. `zai-core` before 0.12.0
+  refuses the key. 0.13.0 has more breaking changes, to policy files and supervisors too:
+  read its changelog before you upgrade.
+- A jailed turn whose supervisor exits non-zero or is killed now fails, see "Fixed". A
+  supervisor of your own must exit 0 when the turn succeeded.
 - The supervisor must be `zai-core` 0.8.0 or later. `zanco` 0.7.x is no longer supported.
 
 ### Added
@@ -22,7 +26,7 @@ Releases before 0.4.0 are described on the
   the README.
 - [UPGRADING.md](UPGRADING.md): upgrade and roll back the plugins together with Archon.
 - The README documents the per-run folder that workflows publish a jail in, lists every
-  config key and node option, and says what is stable in 1.x.
+  config key and node option, and says what will be stable from 1.0.0 on.
 
 ### Fixed
 

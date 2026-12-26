@@ -265,7 +265,7 @@ This is a convention of the workflows, not something the plugin requires. zai-co
 | Key | Meaning |
 |---|---|
 | `os` | `bwrap`. Required to get a jail. |
-| `policy_path` | The supervisor's policy file. Passed through unread. With `zai-core` 1.0 a policy for `agy` must have `"engine": "agy"`, or the run is refused. |
+| `policy_path` | The supervisor's policy file. Passed through unread. With `zai-core` 0.13.0 or later a policy for `agy` must have `"engine": "agy"`, or the run is refused. Releases before 0.12.0 refuse the key. |
 | `supervisor_bin` | Supervisor executable. Falls back to `supervisorBin` in the config. One of the two is required. |
 | `fail_closed` | Accepted, without effect: a node that declares a jail never runs unjailed. |
 | `enabled` | Keep the CLI's own sandbox flag on inside the jail (agy `--sandbox`). |
@@ -299,8 +299,8 @@ next to `supervisor.json`, the supervisor's report of the turn without the CLI's
 ### Supervisor exit codes
 
 The plugins use the supervisor's exit code only as zero or non-zero. The envelope's `status`
-says why a turn failed. So the exit codes of `zai-core` 0.x and those of 1.0 (0, 2 and 120 to
-125) both work.
+says why a turn failed. So the exit codes of `zai-core` before 0.13.0 and those from 0.13.0
+(0, 2 and 120 to 125) both work.
 
 A jailed turn fails when the supervisor exits non-zero or is killed by a signal, whatever its
 envelope says and even when the CLI printed a successful result: nothing then confirms that
@@ -326,7 +326,9 @@ its prompt only as an argument and fails `misconfigured` over 131071 bytes.
 
 ## Stability
 
-From 1.0.0 on, these do not change in an incompatible way within 1.x:
+The plugins are not at 1.0 yet. A 0.x minor release may break something; [CHANGELOG.md](CHANGELOG.md)
+then lists it under "Upgrading". From 1.0.0 on, these will not change in an incompatible way
+within 1.x:
 
 - the plugin ids, the provider ids and the executable names;
 - the `assistants.<id>` keys and the `sandbox` and `sandbox.budget` keys above, with their
