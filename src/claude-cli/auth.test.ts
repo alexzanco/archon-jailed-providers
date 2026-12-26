@@ -24,6 +24,14 @@ describe('locateApiKeyFile', () => {
     expect(locateApiKeyFile({ HOME: root })).toEqual({ kind: 'file', path });
   });
 
+  test('an old zanco path that is not a folder is no problem', () => {
+    const root = home();
+    mkdirSync(join(root, '.config'));
+    writeFileSync(join(root, '.config/zanco'), '');
+    const path = join(root, '.config/zai-core/anthropic-api-key');
+    expect(locateApiKeyFile({ HOME: root })).toEqual({ kind: 'missing', path });
+  });
+
   test('does not use a key in the old zanco directory, and says to move it', () => {
     const root = home();
     const old = keyFile(root, '.config/zanco');

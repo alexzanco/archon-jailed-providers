@@ -126,7 +126,7 @@ export function locateApiKeyFile(
   const current = checkPrivateFile(join(home, DEFAULT_API_KEY_FILE));
   if (current.kind === 'missing' && current.problem === undefined) {
     // `lstat` only: the old file is never opened, moved or changed.
-    if (lstatSync(join(home, OLD_API_KEY_FILE), { throwIfNoEntry: false })) {
+    if (isThere(join(home, OLD_API_KEY_FILE))) {
       const problem =
         `does not exist. ~/${OLD_API_KEY_FILE} is no longer read: ` +
         `move ~/${OLD_API_KEY_FILE} to ~/.config/zai-core/`;
@@ -134,6 +134,15 @@ export function locateApiKeyFile(
     }
   }
   return current;
+}
+
+/** False also when the folder above it cannot be searched: this only words a hint. */
+function isThere(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 function checkPrivateFile(path: string): FileSource {
