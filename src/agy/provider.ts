@@ -32,7 +32,13 @@ import {
   writeSessionMarker,
 } from '../jail/os-jail';
 import { resolveSandbox } from '../jail/sandbox';
-import { parseSupervisorEnvelope, SUPERVISOR_SETUP_FAILURES } from '../jail/supervisor-output';
+import {
+  failedAfterOk,
+  isCutOffEnvelope,
+  parseSupervisorEnvelope,
+  SUPERVISOR_SETUP_FAILURES,
+  unreportedFailure,
+} from '../jail/supervisor-output';
 import {
   copyTranscripts,
   recordSupervisorReport,
@@ -619,8 +625,9 @@ function tokenSeedArgs(
  * Decide what a finished run means. Returns the reply text, or throws the classified
  * failure: auth, AGY's structured backend error, the content filter's refusal, a denied
  * file write (misconfigured), a jail setup failure (misconfigured), a supervisor status
- * other than `ok` (unknown, so never retried), a crash (transient), or a model the run did
- * not honour (misconfigured).
+ * other than `ok` (unknown, so never retried), a jailed run whose supervisor did not exit
+ * zero (see `unreportedFailure` and `failedAfterOk`), a crash (transient), or a model the
+ * run did not honour (misconfigured).
  *
  * The reply of a successful run is never searched for failure phrases: a reply that only
  * explains "quota exceeded" is a good reply. stderr is always searched (AGY has reported a
@@ -660,11 +667,10 @@ function classifyExit(
   }
   if (failed) {
     const detail = `stderr: ${previewText(stderr) || '(empty)'}; stdout: ${previewText(stdout) || '(empty)'}`;
-    if (exit.signal)
-      throw new TurnFailure(
-        'transient',
-        `AGY run was terminated by signal ${exit.signal}. ${detail}`
-      );
+    if (plan.supervisor && !envelope) {
+      const replied = stdout.trim() !== '' && !isCutOffEnvelope(stdout);
+      throw unreportedFailure(exit, replied, detail);
+    }
     if (envelope) {
       if (SUPERVISOR_SETUP_FAILURES.has(envelope.status)) {
         throw misconfigured(`supervisor reported ${envelope.status}. ${detail}`);
@@ -672,17 +678,22 @@ function classifyExit(
       if (envelope.status === 'BUDGET_ABORT') {
         throw new TurnFailure('budget_exceeded', `supervisor reported BUDGET_ABORT. ${detail}`);
       }
-      // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
-      // the same turn again.
-      throw new TurnFailure(
-        'unknown',
-        `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
-      );
+      const ok = envelope.status === 'ok';
+      if (ok && (!exit.signal || stdout.trim() !== '')) throw failedAfterOk(exit, detail);
+      if (!exit.signal) {
+        // A crash, a stall or a non-zero exit inside the jail: another attempt would pay for
+        // the same turn again.
+        throw new TurnFailure(
+          'unknown',
+          `supervisor reported ${envelope.status} (AGY exit ${String(envelope.returncode)}). ${detail}`
+        );
+      }
     }
-    if (plan.supervisor) {
-      // zai-core-sandbox reports every run it started; failing without a report means the jail
-      // itself could not start (bad policy, broker, arguments).
-      throw misconfigured(`supervisor exited ${String(exit.code)} without a report. ${detail}`);
+    if (exit.signal) {
+      throw new TurnFailure(
+        'transient',
+        `AGY run was terminated by signal ${exit.signal}. ${detail}`
+      );
     }
     throw new TurnFailure(
       'transient',

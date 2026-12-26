@@ -50,22 +50,34 @@ function suite(): void {
   const output = join(root, 'output');
   mkdirSync(output);
   const policy = join(root, 'policy.json');
-  writeFileSync(
-    policy,
-    JSON.stringify({
-      run_id: 'ci',
-      stage: 'stub',
-      item_key: 'ci',
-      external_id: 'ci',
-      packet_type: 'stub.v1',
-      packet,
-      rw_output: output,
-      // A CLI author needs a networked class: only then is its capture root bound.
-      net: 'egress',
-      capabilities: ['gate.run-deterministic'],
-      max_wall_time_s: 60,
-    })
-  );
+  // zai-core 0.13.0 or later refuses an `agy` command whose policy does not name the engine. Releases
+  // before 0.12.0 do not know the key and refuse it.
+  const namesEngine = PYTHON
+    ? Bun.spawnSync([
+        PYTHON,
+        '-c',
+        'import sys\nfrom zai_core.sandbox import supervisor as s\n' +
+          'sys.exit("engine" not in getattr(s, "POLICY_KEYS", ()))',
+      ]).exitCode === 0
+    : false;
+  const writePolicy = (engine: 'agy' | 'claude'): void =>
+    writeFileSync(
+      policy,
+      JSON.stringify({
+        run_id: 'ci',
+        stage: 'stub',
+        item_key: 'ci',
+        external_id: 'ci',
+        packet_type: 'stub.v1',
+        packet,
+        rw_output: output,
+        // A CLI author needs a networked class: only then is its capture root bound.
+        net: 'egress',
+        capabilities: ['gate.run-deterministic'],
+        max_wall_time_s: 60,
+        ...(namesEngine ? { engine } : {}),
+      })
+    );
   const options = (assistantConfig: Record<string, unknown>): SendQueryOptions => ({
     env: {
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-stub',
@@ -85,6 +97,7 @@ function suite(): void {
     );
 
   test('a claude-cli turn runs in the jail, with its transcript and record', async () => {
+    writePolicy('claude');
     const claude = writeExecutable(
       root,
       'claude',
@@ -114,6 +127,7 @@ printf '{"type":"result","is_error":false,"result":"%s","session_id":"%s"}\\n' "
     const database = join(output, 'tokens.db');
     writeGenMetadata(database, [{ newInput: 10, output: 4, cached: 6 }]);
     const conversation = 'c0ffee00-0e1d-4f02-baa6-061587e90cd4';
+    writePolicy('agy');
     const agy = writeExecutable(
       root,
       'agy',
@@ -136,6 +150,7 @@ printf '%s' "$seen"
   }, 90_000);
 
   test('a long prompt reaches the CLI, or the supervisor is named as too old', async () => {
+    writePolicy('claude');
     const claude = writeExecutable(
       root,
       'claude-count',

@@ -42,10 +42,9 @@ export const AUTH_CHOICE_HINT =
 
 export const API_KEY_ENV = 'ANTHROPIC_API_KEY';
 const API_KEY_FILE_ENV = 'ZAI_CORE_ANTHROPIC_API_KEY_FILE';
-// zai-core was called zanco before 0.8.0; the old variable and directory still work.
-const LEGACY_API_KEY_FILE_ENV = 'ZANCO_ANTHROPIC_API_KEY_FILE';
 const DEFAULT_API_KEY_FILE = '.config/zai-core/anthropic-api-key';
-const LEGACY_API_KEY_FILE = '.config/zanco/anthropic-api-key';
+// Where the key lived before zai-core 0.8.0. It is not read, only named to whoever still has it.
+const OLD_API_KEY_FILE = '.config/zanco/anthropic-api-key';
 
 export const API_KEY_HINT =
   'Run `zai-core setup` (or save the key on one line in ~/.config/zai-core/anthropic-api-key, ' +
@@ -113,24 +112,37 @@ export function readClaudeSetupToken(
 }
 
 /**
- * The API key file: configured path, `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` (or the legacy
- * `$ZANCO_ANTHROPIC_API_KEY_FILE`), else the zai-core default, else the legacy zanco default
- * when only that one exists.
+ * The API key file: configured path, `$ZAI_CORE_ANTHROPIC_API_KEY_FILE`, else the zai-core
+ * default.
  */
 export function locateApiKeyFile(
   env: Readonly<Record<string, string | undefined>>,
   configuredPath?: string
 ): FileSource {
   if (configuredPath) return checkPrivateFile(expandTilde(configuredPath));
-  const fromEnv = env[API_KEY_FILE_ENV] || env[LEGACY_API_KEY_FILE_ENV];
+  const fromEnv = env[API_KEY_FILE_ENV];
   if (fromEnv) return checkPrivateFile(fromEnv);
   const home = env.HOME || userHome();
   const current = checkPrivateFile(join(home, DEFAULT_API_KEY_FILE));
   if (current.kind === 'missing' && current.problem === undefined) {
-    const legacy = checkPrivateFile(join(home, LEGACY_API_KEY_FILE));
-    if (legacy.kind === 'file') return legacy;
+    // `lstat` only: the old file is never opened, moved or changed.
+    if (isThere(join(home, OLD_API_KEY_FILE))) {
+      const problem =
+        `does not exist. ~/${OLD_API_KEY_FILE} is no longer read: ` +
+        `move ~/${OLD_API_KEY_FILE} to ~/.config/zai-core/`;
+      return { ...current, problem };
+    }
   }
   return current;
+}
+
+/** False also when the folder above it cannot be searched: this only words a hint. */
+function isThere(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 function checkPrivateFile(path: string): FileSource {

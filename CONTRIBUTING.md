@@ -27,6 +27,18 @@ need no bubblewrap and no model access. CI runs the same checks on every pull re
 two tests you can run when you have the parts: `test/real-supervisor.test.ts` and
 `test/archon.test.ts` (see the comment at the top of each).
 
+## Releases
+
+1. In one pull request: set the version in `package.json` and `src/version.ts` (the version
+   both plugins report; their `archon-plugin.json` has none), rename `## Unreleased` in
+   `CHANGELOG.md` to `## X.Y.Z` (or `## X.Y.Z-rc.N`), and set the `@vX.Y.Z` pin in the
+   README's "Install" section.
+2. Merge it. Tag the commit on `main` with `vX.Y.Z` or `vX.Y.Z-rc.N` and push the tag.
+
+`.github/workflows/release.yml` does the rest and publishes a `-rc` tag as a prerelease. Its
+`build` job also runs on every pull request and publishes nothing. Do not build or upload
+release files by hand: they would have no attestation.
+
 ## Commits
 
 Use conventional commit subjects, for example:

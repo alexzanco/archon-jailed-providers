@@ -18,7 +18,7 @@ git -C <Archon checkout> archive 1c649645c packages/provider-contract | tar -x -
 Do not edit it here. To move to a newer contract, re-run the command at the new commit,
 update this table, rebuild both plugins and reinstall them: a protocol bump means the host
 and the plugins must upgrade together, and the host compares the live descriptor with the
-install receipt on every spawn.
+install receipt on every spawn. The steps are in [UPGRADING.md](../UPGRADING.md).
 
 `test/vendor.test.ts` fails when `PROVIDER_PLUGIN_PROTOCOL` differs from the value recorded
 here, so a re-vendor cannot silently change the protocol.

@@ -3,6 +3,41 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
+## 0.6.0
+
+### Upgrading (breaking)
+
+- `claude-cli`: the names from before `zai-core` 0.8.0 are gone.
+  `$ZANCO_ANTHROPIC_API_KEY_FILE` and `~/.config/zanco/anthropic-api-key` are no longer read.
+  Move the key file to `~/.config/zai-core/`, or set `$ZAI_CORE_ANTHROPIC_API_KEY_FILE` or
+  `assistants.claude-cli.apiKeyPath`.
+- With `zai-core` 0.13.0 or later, name the engine in every sandbox policy an `agy` node
+  uses: `"engine": "agy"`. `zai-core` refuses the run without it. `zai-core` before 0.12.0
+  refuses the key. 0.13.0 has more breaking changes, to policy files and supervisors too:
+  read its changelog before you upgrade.
+- A jailed turn whose supervisor exits non-zero or is killed now fails, see "Fixed". A
+  supervisor of your own must exit 0 when the turn succeeded.
+- The supervisor must be `zai-core` 0.8.0 or later. `zanco` 0.7.x is no longer supported.
+
+### Added
+
+- Releases are built by a workflow from a version tag, with GitHub artifact attestations for
+  the executables, `checksums.txt` and `THIRD_PARTY_NOTICES.txt`. See "Verify a release" in
+  the README.
+- [UPGRADING.md](UPGRADING.md): upgrade and roll back the plugins together with Archon.
+- The README documents the per-run folder that workflows publish a jail in, lists every
+  config key and node option, and says what will be stable from 1.0.0 on.
+
+### Fixed
+
+- A jailed turn whose supervisor exits non-zero or is killed now fails in both plugins, even
+  with a successful result, which `claude-cli` accepted. With a result it is `unknown`.
+  Without one, a kill is `transient` and an exit is `unknown` after an `ok` report,
+  `misconfigured` without a report.
+- `agy`: a `BUDGET_ABORT`, `SANDBOX_FAIL_CLOSED` or `BROKER_FAILED` report keeps its class
+  when the supervisor was killed, as in `claude-cli`. It was `transient`.
+- The README workflow example works as written. It used variables that Archon does not set.
+
 ## 0.5.0
 
 ### Upgrading (breaking)

@@ -40,7 +40,9 @@ import { resolveSandbox } from '../jail/sandbox';
 import {
   parseSupervisorEnvelope,
   SUPERVISOR_SETUP_FAILURES,
+  failedAfterOk,
   type SupervisorEnvelope,
+  unreportedFailure,
 } from '../jail/supervisor-output';
 import {
   copyTranscripts,
@@ -733,7 +735,8 @@ export function resolveClaudeBinary(
  * Decide what a finished run means. Returns the `result` event, or throws the classified
  * failure: auth, the CLI's reported error, a jail setup failure (misconfigured), the
  * supervisor's budget abort, a supervisor status other than `ok` (unknown, so never
- * retried), or a crash (transient).
+ * retried), a jailed run whose supervisor did not exit zero (see `unreportedFailure` and
+ * `failedAfterOk`), or a crash (transient).
  */
 function classifyExit(
   plan: ClaudeTurnPlan,
@@ -753,10 +756,15 @@ function classifyExit(
   if (envelope && SUPERVISOR_SETUP_FAILURES.has(envelope.status)) {
     throw misconfigured(`supervisor reported ${envelope.status}. ${detail}`);
   }
+  const unreported = plan.supervisor && !envelope && (exit.signal !== null || exit.code !== 0);
+  if (result && unreported) throw unreportedFailure(exit, true, detail);
+  const exitedAfterOk = envelope?.status === 'ok' && (exit.signal !== null || exit.code !== 0);
+  if (result && exitedAfterOk) throw failedAfterOk(exit, detail);
   if (result && (!envelope || envelope.status === 'ok')) return result;
   if (isAuthFailure(`${stdout}\n${stderr}`)) {
     throw new TurnFailure('auth', `claude CLI is not authenticated. ${detail}. ${SETUP_HINT}`);
   }
+  if (unreported) throw unreportedFailure(exit, false, detail);
   if (exit.signal) {
     throw new TurnFailure(
       'transient',
@@ -771,16 +779,12 @@ function classifyExit(
       `supervisor reported ${envelope.status} (claude exit ${String(envelope.returncode)}). ${detail}`
     );
   }
+  if (exitedAfterOk) throw failedAfterOk(exit, detail);
   if (envelope) {
     throw new TurnFailure(
       'transient',
       `claude CLI ended without a result (exit ${String(envelope.returncode)}). ${detail}`
     );
-  }
-  if (plan.supervisor && exit.code !== 0) {
-    // zai-core-sandbox reports every run it started; failing without a report means the jail
-    // itself could not start (bad policy, broker, arguments).
-    throw misconfigured(`supervisor exited ${String(exit.code)} without a report. ${detail}`);
   }
   throw new TurnFailure(
     'transient',

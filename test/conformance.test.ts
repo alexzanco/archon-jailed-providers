@@ -3,7 +3,7 @@
  * turn spawns the release executable in its own process group, connects over stdio with
  * the contract's `connectProvider`, runs one turn, then closes and SIGKILLs the group (as
  * the host does after `settled`). The CLIs are stubs that replay recorded output from
- * `test/__fixtures__`, under a stub supervisor that prints zanco-sandbox's envelope. No model
+ * `test/__fixtures__`, under a stub supervisor that prints zai-core-sandbox's envelope. No model
  * is ever called.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -55,7 +55,7 @@ beforeAll(() => {
 const exe = (name: string, content: string): string => writeExecutable(tmpRoot, name, content);
 
 /**
- * zanco-sandbox's shape: `run --policy P --capture-root R [...] -- cli...`; runs the CLI with
+ * zai-core-sandbox's shape: `run --policy P --capture-root R [...] -- cli...`; runs the CLI with
  * HOME in `<R>/author-home`, then prints `{status, returncode, stdout, stderr}`.
  */
 const SUPERVISOR = `#!/usr/bin/env python3
@@ -122,7 +122,7 @@ printf '%s' "\${STUB_STDOUT:-}"
 exit "\${STUB_EXIT:-0}"
 `;
 
-const supervisor = exe('zanco-sandbox', SUPERVISOR);
+const supervisor = exe('zai-core-sandbox', SUPERVISOR);
 const claudeStub = exe('claude', CLAUDE_STUB);
 const agyStub = exe('agy', AGY_STUB);
 const policy = join(tmpRoot, 'policy.json');

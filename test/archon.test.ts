@@ -4,11 +4,12 @@
  * `ARCHON_CHECKOUT` names an Archon checkout with its dependencies installed, as in the
  * `archon` CI job. The CLIs are stubs, so no model is called.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { writeExecutable, HOME_SUPERVISOR } from '../src/testing/helpers';
+import { readmeExample } from './readme';
 
 const ARCHON = process.env.ARCHON_CHECKOUT;
 const ROOT = join(import.meta.dir, '..');
@@ -27,6 +28,10 @@ function suite(): void {
   const archonHome = join(root, 'archon-home');
   const project = join(root, 'project');
   const sup = join(root, 'supervisors');
+  const runtime = join(root, 'runtime');
+  // Where the README example keeps its policy and supervisor.
+  const jailConfig = join(root, 'home', '.config', 'my-jail');
+  const jailLib = join(root, 'home', '.local', 'lib', 'my-jail');
 
   /** Runs a command with this test's own HOME and Archon home; returns its output. */
   function run(command: string[], cwd: string): { code: number; output: string } {
@@ -34,6 +39,7 @@ function suite(): void {
       PATH: process.env.PATH as string,
       HOME: join(root, 'home'),
       ARCHON_HOME: archonHome,
+      XDG_RUNTIME_DIR: runtime,
       ARCHON_USER_ID: 'ci',
       ARCHON_TELEMETRY_DISABLED: '1',
       DO_NOT_TRACK: '1',
@@ -44,9 +50,12 @@ function suite(): void {
   }
 
   test('runs one node per plugin through the installed plugins', () => {
-    for (const directory of [join(root, 'home'), archonHome, project, sup]) {
+    for (const directory of [join(root, 'home'), archonHome, project, sup, jailConfig, jailLib]) {
       mkdirSync(directory, { recursive: true });
     }
+    mkdirSync(runtime, { mode: 0o700 });
+    writeFileSync(join(jailConfig, 'policy.json'), '{}');
+    writeExecutable(jailLib, 'supervisor', HOME_SUPERVISOR);
     // Archon checks each provider's login before the run starts: agy's is its token file.
     const login = join(root, 'home', '.gemini', 'antigravity-cli');
     mkdirSync(login, { recursive: true });
@@ -69,7 +78,11 @@ printf '{"type":"result","is_error":false,"result":"claude-stub-reply","session_
       JSON.stringify({
         defaultAssistant: 'claude-cli',
         assistants: {
-          'claude-cli': { auth: 'subscription', claudeBinaryPath: claude, supervisorPaths: [sup] },
+          'claude-cli': {
+            auth: 'subscription',
+            claudeBinaryPath: claude,
+            supervisorPaths: [sup, jailLib],
+          },
           agy: { agyBinaryPath: agy, supervisorPaths: [sup] },
         },
       })
@@ -123,5 +136,29 @@ printf '{"type":"result","is_error":false,"result":"claude-stub-reply","session_
     // Both replies reached the last node, which quotes what it substitutes.
     expect(logs.output).toContain("'claude-stub-reply' 'agy-stub-reply'");
     expect(workflow.code).toBe(0);
+
+    // The workflow of the README, as written: Archon sets the variables, the plugin expands
+    // them, and the last node removes the run's folder.
+    const example = readmeExample();
+    writeFileSync(
+      join(project, '.archon', 'workflows', `${example.name}.yaml`),
+      JSON.stringify(example)
+    );
+    const documented = run(
+      [
+        ...archon,
+        'workflow',
+        'run',
+        '--workflow',
+        example.name,
+        '--project',
+        'project',
+        '--no-worktree',
+      ],
+      project
+    );
+    expect([documented.code, documented.output]).toEqual([0, documented.output]);
+    // Empty, not missing: the publish node made it, and the cleanup node removed the run.
+    expect(readdirSync(join(runtime, 'archon-jail'))).toEqual([]);
   }, 300_000);
 }
