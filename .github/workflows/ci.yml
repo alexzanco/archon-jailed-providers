@@ -33,8 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest release the README claims to support, and the current release range.
-        zai-core: ['==0.8.0', '>=1.0.0rc1,<2']
+        # The oldest release the README claims to support, the last one before the breaking
+        # changes of 0.13.0, and the current release range.
+        zai-core: ['==0.8.0', '==0.12.0', '>=0.13.0,<1']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
