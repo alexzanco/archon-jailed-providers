@@ -71,7 +71,7 @@ archon plugin add alexzanco/archon-jailed-providers/plugins/provider-claude-cli
 archon plugin add alexzanco/archon-jailed-providers/plugins/provider-agy
 ```
 
-Install only the one you use. To pin a release, append a tag, for example `@v1.0.0-rc.1`.
+Install only the one you use. To pin a release, append a tag, for example `@v0.6.0`.
 `archon plugin add` and `update` without a tag take the latest release that is not a
 prerelease, so name the tag to install a `-rc` release. To upgrade or roll back, see
 [UPGRADING.md](UPGRADING.md).
