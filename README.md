@@ -84,6 +84,10 @@ gh attestation verify <file> --repo alexzanco/archon-jailed-providers
 sha256sum --check checksums.txt
 ```
 
+This needs `gh` 2.97.0 or newer (`gh --version`). Older versions have known flaws in this
+check, and Ubuntu's own package can be too old to have the command at all. Get a current one
+from [cli.github.com](https://cli.github.com).
+
 Run `gh attestation verify` for each executable you use. It proves that this repository's
 release workflow built those bytes. The workflow runs on a pushed version tag, builds from
 that commit and attests the executables, `checksums.txt` and `THIRD_PARTY_NOTICES.txt`.
