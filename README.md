@@ -40,10 +40,11 @@ The plugin does not build the jail. It calls a supervisor executable:
 ```
 
 The supervisor may print a JSON envelope `{status, returncode, stdout, stderr}` on its last
-stdout line. The reference implementation is `run_supervised` in the Python package
-`zai-core`. It needs a broker from you: write a short entry point of your own, as zai-core's
-`examples/hello-note/supervisor.py` does, and name it as the supervisor. The bare
-`zai-core-sandbox` command refuses every run.
+stdout line. The reference implementation is in the Python package `zai-core`. It needs a
+broker from you: write a short entry point of your own that calls `supervisor_main` (from
+`zai-core` 0.16.0; before that, `run_supervised`), as zai-core's
+`examples/hello-note/supervisor.py` does, and name it as the supervisor. `zai-core` has no
+ready-made supervisor command: `zai-core-sandbox` refused every run and is gone since 0.16.0.
 
 Credential relay (`claude-cli`, `auth: api-key` or `subscription-relay`): your real credential
 stays in a file on the host. The plugin only names that file to the supervisor
@@ -58,7 +59,7 @@ The jail gets a random per-run secret that works nowhere else.
   `sudo apt install bubblewrap passt nftables`.
 - [Archon](https://github.com/coleam00/Archon) 0.20.0 or later. These plugins speak provider
   plugin protocol 8, which Archon 0.20.0 introduced; the host refuses any other protocol.
-- A supervisor executable: your own entry point around `run_supervised` (see above). `zai-core`
+- A supervisor executable: your own entry point (see above). `zai-core`
   0.8.0 or later is required.
 - The CLI you want to drive (`claude` or `agy`) on the host.
 - To build or develop: [Bun](https://bun.sh) 1.4.5 and `python3` (the stand-in supervisor of
@@ -110,7 +111,7 @@ assistants:
   claude-cli:
     auth: api-key                                # subscription | api-key | subscription-relay
     apiKeyPath: ~/.config/zai-core/anthropic-api-key
-    supervisorBin: /path/to/your-supervisor      # your entry point, not the bare zai-core-sandbox
+    supervisorBin: /path/to/your-supervisor      # your own entry point, see above
     supervisorPaths:                             # only if nodes name their own supervisor
       - /path/to/project/.venv/bin
 ```
@@ -325,7 +326,7 @@ the CLI's output is used as it is.
 
 Linux refuses a command argument of 128 KiB or more. `claude-cli` passes a prompt over
 100 KiB on stdin; a jailed node then needs a supervisor with `run --stdin-file`
-(`zai-core-sandbox` from `zai-core` 0.11.0), else the turn fails `misconfigured`. `agy` takes
+(built on `zai-core` 0.11.0 or later), else the turn fails `misconfigured`. `agy` takes
 its prompt only as an argument and fails `misconfigured` over 131071 bytes.
 
 ## Stability
