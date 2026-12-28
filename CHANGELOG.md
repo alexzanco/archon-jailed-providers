@@ -3,7 +3,7 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
-## Unreleased
+## 0.6.1
 
 - The README and the error for a long prompt no longer name the `zai-core-sandbox` command,
   which `zai-core` 0.16.0 removed. Write your supervisor with `supervisor_main` instead.
