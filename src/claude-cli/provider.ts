@@ -179,8 +179,8 @@ export class ClaudeCliProvider implements IAgentProvider {
         if (!(await supervisorTakesStdinFile(plan.supervisor.path, buildEnv(env)))) {
           throw misconfigured(
             `the prompt is ${promptBytes} bytes, more than one argument can carry, and ` +
-              `supervisor ${plan.supervisor.path} has no \`run --stdin-file\`: use ` +
-              `zai-core-sandbox from zai-core ${STDIN_FILE_ZAI_CORE_VERSION} or later.`
+              `supervisor ${plan.supervisor.path} has no \`run --stdin-file\`: ` +
+              `build it on zai-core ${STDIN_FILE_ZAI_CORE_VERSION} or later.`
           );
         }
         if (stop.stopped()) return;

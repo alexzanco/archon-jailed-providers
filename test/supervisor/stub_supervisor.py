@@ -1,6 +1,6 @@
 """The smallest real supervisor: `zai_core.sandbox.run_supervised` with a broker.
 
-The released `zai-core-sandbox` command refuses every run, because a consumer must bring the
+zai-core has no ready-made supervisor command, because a consumer must bring the
 broker. This is that consumer for test/real-supervisor.test.ts, with one capability that
 does nothing; the jail, the network rules, the capture root and the report are zai-core's.
 """
