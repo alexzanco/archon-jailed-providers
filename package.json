@@ -1,6 +1,6 @@
 {
   "name": "archon-jailed-providers",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "description": "Archon provider plugins (agy, claude-cli) that run a vendor CLI inside an external bwrap supervisor.",
   "license": "MIT",
