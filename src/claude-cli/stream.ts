@@ -1,6 +1,7 @@
 import { type Dirent, existsSync, lstatSync, opendirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { TokenUsage } from '@archon/provider-contract';
+import { readCapturedText } from '../jail/capture-fs';
 import { CapturedFollower, capturedSize } from '../jail/follow';
 import { pluginLog } from '../jail/log';
 
@@ -259,7 +260,7 @@ export function completeLines(
 }
 
 /** Gross input (cache reads and writes included) and output, from the `result` event. */
-export function tokenUsage(result: Record<string, unknown>): TokenUsage | undefined {
+export function tokenUsage(result: Record<string, unknown>, cost?: number): TokenUsage | undefined {
   const usage = result.usage as Record<string, unknown> | undefined;
   if (!usage) return undefined;
   const number = (value: unknown): number => (typeof value === 'number' ? value : 0);
@@ -273,8 +274,32 @@ export function tokenUsage(result: Record<string, unknown>): TokenUsage | undefi
     cacheRead,
     cacheWrite,
     total: input + output,
-    ...(typeof result.total_cost_usd === 'number' ? { cost: result.total_cost_usd } : {}),
+    ...(cost !== undefined ? { cost } : {}),
   };
+}
+
+/**
+ * What the session had cost before this turn. `total_cost_usd` of a resumed session includes
+ * its earlier turns; the CLI keeps the running total in the transcript's `cost-state` lines.
+ */
+export function sessionCostSoFar(captureRoot: string, sessionId: string): number | undefined {
+  const projects = join(captureRoot, 'author-home', '.claude', 'projects');
+  const file = transcriptFiles(projects).find(path => basename(path) === `${sessionId}.jsonl`);
+  let text: string | undefined;
+  try {
+    text = file ? readCapturedText(file, captureRoot) : undefined;
+  } catch (error) {
+    pluginLog().warn('claude_cli.transcript_refused', { err: error });
+  }
+  if (!text) return undefined;
+  for (const line of text.split('\n').reverse()) {
+    if (!line.includes('"cost-state"')) continue;
+    const state = parseObject(line);
+    if (state?.type === 'cost-state' && typeof state.totalCostUSD === 'number') {
+      return state.totalCostUSD;
+    }
+  }
+  return undefined;
 }
 
 function resultText(content: unknown): string {

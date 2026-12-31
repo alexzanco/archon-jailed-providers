@@ -67,6 +67,8 @@ import {
   API_KEY_HINT,
   AUTH_CHOICE_HINT,
   buildEnv,
+  DEFAULT_HELPER_MODEL,
+  HELPER_MODEL_ENV,
   isAuthFailure,
   JAIL_ENV,
   locateApiKeyFile,
@@ -83,6 +85,7 @@ import { CLAUDE_CLI_PROVIDER_ID } from './descriptor';
 import {
   type ClaudeEvent,
   claudeEvents,
+  sessionCostSoFar,
   summarizeStream,
   tailStdout,
   tailTranscripts,
@@ -110,6 +113,7 @@ interface ClaudeTurnPlan {
   model?: string;
   effort?: string;
   schema?: Record<string, unknown>;
+  helperModel?: string;
 }
 
 /** The jailed HOME of a turn. */
@@ -217,7 +221,12 @@ export class ClaudeCliProvider implements IAgentProvider {
         ...(resumeSessionId ? { resumeSessionId } : {}),
         ...(newSessionId ? { newSessionId } : {}),
         ...(plan.schema ? { schema: plan.schema } : {}),
+        ...(plan.helperModel ? { helperModel: plan.helperModel } : {}),
       });
+      const costBefore =
+        resumeSessionId && capture
+          ? sessionCostSoFar(capture.directory, resumeSessionId)
+          : undefined;
       const command =
         plan.supervisor && capture
           ? buildSupervisedCommand({
@@ -363,10 +372,11 @@ export class ClaudeCliProvider implements IAgentProvider {
       if (sessionId) result.sessionId = sessionId;
       if (resumeSessionId) result.resumed = true;
       if (text) result.text = text;
-      const tokens = tokenUsage(resultEvent);
+      const cost = turnCost(resultEvent.total_cost_usd, resumeSessionId !== undefined, costBefore);
+      const tokens = tokenUsage(resultEvent, cost);
       if (tokens) result.tokens = tokens;
       else result.tokensUnknown = true;
-      if (typeof resultEvent.total_cost_usd === 'number') result.cost = resultEvent.total_cost_usd;
+      if (cost !== undefined) result.cost = cost;
       if (typeof resultEvent.num_turns === 'number') result.numTurns = resultEvent.num_turns;
       if (summary.model) result.resolvedModel = { id: summary.model };
       if (resultEvent.structured_output !== undefined) {
@@ -606,6 +616,11 @@ function planTurn(
   const credential = planCredential(config, env, supervisor !== undefined);
   const model = options.model ?? config.model;
   const effort = clampEffort(options.nodeConfig?.effort ?? config.effort, CLAUDE_CLI_EFFORTS);
+  // Behind the relay the CLI does not see Anthropic's own address and would do its side work
+  // on the turn's main model.
+  const helperModel =
+    config.helperModel ??
+    (credential.relay ? env[HELPER_MODEL_ENV] || DEFAULT_HELPER_MODEL : undefined);
   const schema =
     options.outputFormat?.type === 'json_schema' ? options.outputFormat.schema : undefined;
   return {
@@ -616,7 +631,22 @@ function planTurn(
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(schema ? { schema } : {}),
+    ...(helperModel ? { helperModel } : {}),
   };
+}
+
+/**
+ * This turn's share of the CLI's running total. Unknown (never the total of all turns) when a
+ * resumed session does not say what it had cost before.
+ */
+export function turnCost(
+  total: unknown,
+  resumed: boolean,
+  before: number | undefined
+): number | undefined {
+  if (typeof total !== 'number') return undefined;
+  if (!resumed) return total;
+  return before !== undefined && before <= total ? total - before : undefined;
 }
 
 /** Where the real credential goes for the configured `auth` mode. */
@@ -669,6 +699,7 @@ export function buildClaudeArgs(input: {
   resumeSessionId?: string;
   newSessionId?: string;
   schema?: Record<string, unknown>;
+  helperModel?: string;
 }): string[] {
   const args = [
     '--print',
@@ -683,6 +714,10 @@ export function buildClaudeArgs(input: {
   if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
   else if (input.newSessionId) args.push('--session-id', input.newSessionId);
   if (input.schema) args.push('--json-schema', JSON.stringify(input.schema));
+  // As a setting, not `--pass-env`: supervisors only pass a fixed list of variables.
+  if (input.helperModel) {
+    args.push('--settings', JSON.stringify({ env: { [HELPER_MODEL_ENV]: input.helperModel } }));
+  }
   // A command file starts with `---` frontmatter; after `--` it is the prompt, not an option.
   if (input.prompt !== undefined) args.push('--', input.prompt);
   return args;
