@@ -123,6 +123,7 @@ assistants:
 |---|---|
 | `model` | Default model for `claude --model`. A node's `model` wins. |
 | `effort` | Default `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `helperModel` | Small model the CLI uses for its side work, such as reading a page for `WebFetch`. Default for a relayed run: `$ANTHROPIC_DEFAULT_HAIKU_MODEL`, then `claude-haiku-5-5`. |
 | `claudeBinaryPath` | The `claude` binary. Overrides `CLAUDE_BIN_PATH` and `PATH`. |
 | `auth` | Credential mode, see below. **Required**, no default. |
 | `apiKeyPath` | Anthropic API key file for `auth: api-key`. |

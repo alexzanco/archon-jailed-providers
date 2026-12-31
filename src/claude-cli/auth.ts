@@ -61,6 +61,10 @@ export const JAIL_ENV: Record<string, string> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
 };
 
+/** Names the model the CLI uses for its side work, such as reading a page for WebFetch. */
+export const HELPER_MODEL_ENV = 'ANTHROPIC_DEFAULT_HAIKU_MODEL';
+export const DEFAULT_HELPER_MODEL = 'claude-haiku-5-5';
+
 /** Host variables that must never reach the CLI. */
 const STRIPPED_ENV = [
   'ANTHROPIC_API_KEY',

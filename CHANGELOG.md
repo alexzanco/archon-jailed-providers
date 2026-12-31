@@ -3,6 +3,19 @@
 Releases before 0.4.0 are described on the
 [releases page](https://github.com/alexzanco/archon-jailed-providers/releases).
 
+## Unreleased
+
+### Added
+
+- `claude-cli`: `helperModel` names the small model the CLI uses for its side work.
+
+### Fixed
+
+- `claude-cli`: with `auth: api-key` or `subscription-relay`, the CLI read web pages with the
+  turn's main model. It now uses `claude-haiku-5-5`, as it does without the relay.
+- `claude-cli`: a resumed session reported the cost of all its turns again on each turn. It
+  now reports the turn's own cost, or none when the session does not say what it had cost.
+
 ## 0.6.1
 
 - The README and the error for a long prompt no longer name the `zai-core-sandbox` command,

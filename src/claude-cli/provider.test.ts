@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { ProviderChunk, SendQueryOptions } from '@archon/provider-contract';
 import {
@@ -728,6 +728,56 @@ describe('ClaudeCliProvider: credentials', () => {
   });
 });
 
+describe('ClaudeCliProvider: cost of a resumed session', () => {
+  /** A CLI that adds a turn to its transcript and reports the running total, like the real one. */
+  function billing(name: string, totals: number[], writesState = true): string {
+    const count = join(tmpRoot, `${name}.count`);
+    writeFileSync(count, '0');
+    const stream = (total: number): string =>
+      streamJson('__SESSION__', { extra: { total_cost_usd: total } });
+    totals.forEach((total, i) => {
+      writeFileSync(join(tmpRoot, `${name}.${i}`), `${stream(total)}\n`);
+      const state = { type: 'cost-state', sessionId: '__SESSION__', totalCostUSD: total };
+      writeFileSync(join(tmpRoot, `${name}.${i}.state`), `${JSON.stringify(state)}\n`);
+    });
+    return exe(
+      name,
+      '#!/bin/sh\nsession=""\n' +
+        'while [ "$#" -gt 0 ]; do\n' +
+        '  case "$1" in --session-id|--resume) shift; session="$1" ;; esac\n' +
+        '  shift\ndone\n' +
+        `n=$(cat "${count}"); echo $((n + 1)) > "${count}"\n` +
+        'dir="$HOME/.claude/projects/-workspace"; mkdir -p "$dir"\n' +
+        (writesState ? `cat "${tmpRoot}/${name}.$n.state" >> "$dir/$session.jsonl"\n` : '') +
+        `sed "s/__SESSION__/$session/g" "${tmpRoot}/${name}.$n"\n`
+    );
+  }
+
+  async function costs(claude: string, turns: number): Promise<(number | undefined)[]> {
+    const options = jailed(fakeSupervisor(`${basename(claude)}-supervisor`), claude);
+    const provider = new ClaudeCliProvider();
+    const found: (number | undefined)[] = [];
+    let session: string | undefined;
+    for (let i = 0; i < turns; i++) {
+      const result = resultOf(await collect(provider.sendQuery('go', tmpRoot, session, options)));
+      session = result.sessionId as string;
+      expect(result.tokens?.cost).toBe(result.cost);
+      found.push(result.cost);
+    }
+    return found;
+  }
+
+  test('each turn reports only its own cost', async () => {
+    const found = await costs(billing('claude-billing', [3.5, 4.5, 4.75]), 3);
+    expect(found).toEqual([3.5, 1, 0.25]);
+  });
+
+  test('reports no cost when the earlier turns are unknown, or cost more than the total', async () => {
+    expect(await costs(billing('claude-no-state', [3.5, 4.5], false), 2)).toEqual([3.5, undefined]);
+    expect(await costs(billing('claude-lower', [3.5, 1]), 2)).toEqual([3.5, undefined]);
+  });
+});
+
 describe('ClaudeCliProvider: credential relay modes', () => {
   const KEY = 'sk-ant-api03-relay-test-key';
   const keyFile = (mode = 0o600): string => {
@@ -772,6 +822,31 @@ describe('ClaudeCliProvider: credential relay modes', () => {
     expect(childEnv).not.toContain('must-not-leak');
     expect(childEnv).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(childEnv).toContain('IS_SANDBOX=1');
+  });
+
+  test('a relayed run names the helper model; other runs leave it to the CLI', async () => {
+    const claude = fakeClaude('claude-helper');
+    const options = jailed(fakeSupervisor('supervisor-helper'), claude);
+    const settings = async (extra: Record<string, unknown>): Promise<unknown> => {
+      options.assistantConfig = {
+        supervisorPaths: [tmpRoot],
+        claudeBinaryPath: claude,
+        auth: 'api-key',
+        apiKeyPath: keyFile(),
+        ...extra,
+      };
+      resultOf(await collect(new ClaudeCliProvider().sendQuery('go', tmpRoot, undefined, options)));
+      const args = lines('claude-helper.args');
+      const at = args.indexOf('--settings');
+      return at < 0 ? undefined : JSON.parse(args[at + 1] as string);
+    };
+    const helper = (id: string): unknown => ({ env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: id } });
+    expect(await settings({})).toEqual(helper('claude-haiku-5-5'));
+    expect(await settings({ helperModel: 'claude-sonnet-5-6' })).toEqual(
+      helper('claude-sonnet-5-6')
+    );
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = TOKEN;
+    expect(await settings({ auth: 'subscription' })).toBeUndefined();
   });
 
   test('api-key: a missing or group-readable key file fails auth before the CLI starts', async () => {

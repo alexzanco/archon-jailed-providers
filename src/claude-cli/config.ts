@@ -16,6 +16,11 @@ export const claudeCliConfigSchema = z.strictObject({
   model: z.string().min(1).optional(),
   /** Default `claude --effort`. A node's `effort` wins. */
   effort: z.enum(CLAUDE_CLI_EFFORTS).optional(),
+  /**
+   * The small model the CLI uses for its own side work, such as reading a page for WebFetch.
+   * Default for a relayed run: see `DEFAULT_HELPER_MODEL`. Otherwise the CLI picks it.
+   */
+  helperModel: z.string().min(1).optional(),
   /** The `claude` binary. Overrides `CLAUDE_BIN_PATH` and PATH. */
   claudeBinaryPath: z.string().min(1).optional(),
   /**
